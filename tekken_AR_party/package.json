@@ -1,0 +1,1 @@
+{ "name": "tekken8-augment-party", "version": "1.0.0", "private": true, "description": "철권8 증강 능력 대전 · 파티 모드 — 디스코드에서 단체로 한 판", "engines": { "node": ">=22" }, "scripts": { "start": "node server.js" } }

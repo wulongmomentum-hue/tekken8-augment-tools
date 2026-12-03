@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>증강 오버레이</title>
+<script src="/common.js"></script><script src="/sfx.js"></script>
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font-family: "Pretendard", "Malgun Gothic", sans-serif; color: #fff; }
+  #stage { position: absolute; inset: 0; transition: opacity .4s; }
+  #stage.hide { opacity: 0; }
+  .bar { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); background: rgba(10,12,16,.85); border: 2px solid #f2c14e; border-radius: 14px; padding: 10px 36px; text-align: center; }
+  .bar .t { font-size: 20px; color: #f2c14e; font-weight: 700; letter-spacing: 1px; } .bar .r { font-size: 32px; font-weight: 900; }
+  .side { position: absolute; bottom: 70px; width: 600px; }
+  .side.p1 { left: 60px; } .side.p2 { right: 60px; }
+  .pname { font-size: 40px; font-weight: 900; text-shadow: 0 3px 8px #000; margin-bottom: 10px; }
+  .side.p2 .pname { text-align: right; }
+  .flip { perspective: 1400px; height: 300px; }
+  .inner { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .9s cubic-bezier(.2,.8,.2,1); }
+  .inner.open { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; backface-visibility: hidden; border-radius: 18px; overflow: hidden; }
+  .back { background: repeating-linear-gradient(45deg, #1b1f2a, #1b1f2a 14px, #232838 14px, #232838 28px); border: 4px solid #444b5c; display: flex; align-items: center; justify-content: center; font-size: 90px; color: #444b5c; font-weight: 900; }
+  .front { transform: rotateY(180deg); --tc: #888; border: 4px solid var(--tc); background: linear-gradient(160deg, color-mix(in srgb, var(--tc) 35%, #0d0f14), rgba(13,15,20,.95) 65%); padding: 22px 26px; box-sizing: border-box; box-shadow: 0 0 40px color-mix(in srgb, var(--tc) 55%, transparent); }
+  .front .tier { font-size: 22px; font-weight: 800; color: var(--tc); letter-spacing: 2px; }
+  .front .name { font-size: 54px; font-weight: 900; line-height: 1.15; margin: 6px 0 12px; }
+  .front .eff { font-size: 25px; line-height: 1.4; color: #e9ecf3; }
+  .front .name.long { font-size: 42px; } .front .name.xlong { font-size: 34px; }
+  .front.none { --tc: #555; } .front.none .name { color: #9aa3b2; }
+  .won .front { animation: glow 1.6s ease-in-out infinite alternate; }
+  @keyframes glow { to { box-shadow: 0 0 70px var(--tc); } }
+  .crown { font-size: 36px; margin-left: 10px; }
+  .extras { position: absolute; bottom: 400px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 10px; align-items: center; }
+  .chip { background: rgba(10,12,16,.88); border: 2px solid #f2c14e; border-radius: 99px; padding: 8px 26px; font-size: 28px; font-weight: 800; animation: pop .5s; }
+  @keyframes pop { from { transform: scale(.4); opacity: 0; } }
+  .vs { position: absolute; bottom: 190px; left: 50%; transform: translateX(-50%); font-size: 90px; font-weight: 900; color: #f2c14e; text-shadow: 0 4px 16px #000; }
+  #popup { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(.3); opacity: 0; background: rgba(10,12,16,.95); border: 4px solid #f2c14e; border-radius: 24px; padding: 34px 60px; text-align: center; transition: .35s; }
+  #popup.show { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  #popup .big { font-size: 110px; font-weight: 900; } #popup .small { font-size: 34px; color: #f2c14e; font-weight: 700; }
+</style></head>
+<body>
+<div id="stage" class="hide">
+  <div class="bar"><div class="t" id="tour"></div><div class="r" id="round"></div></div>
+  <div class="vs">VS</div>
+  <div class="extras" id="extras"></div>
+  <div class="side p1" id="p1"><div class="pname"></div><div class="flip"><div class="inner"><div class="face back">?</div><div class="face front"></div></div></div></div>
+  <div class="side p2" id="p2"><div class="pname"></div><div class="flip"><div class="inner"><div class="face back">?</div><div class="face front"></div></div></div></div>
+</div>
+<div id="popup"><div class="small" id="popSmall"></div><div class="big" id="popBig"></div></div>
+<script>
+let lastMatch = null, lastOpen = false, seenCoin = 0, seenDice = 0, seenRandom = 0, popT;
+function popup(small, big) { SFX.play(small.includes('동전') || small.includes('화살') ? 'coin' : small.includes('주사위') ? 'dice' : 'shine'); $('#popSmall').textContent = small; $('#popBig').textContent = big; $('#popup').className = 'show'; clearTimeout(popT); popT = setTimeout(() => $('#popup').className = '', 4500); }
+function fillSide(el, side, open, showEffect, won) {
+  el.querySelector('.pname').innerHTML = esc(side.name) + (won ? '<span class="crown">🏆</span>' : '');
+  const f = el.querySelector('.front'), c = side.card;
+  f.className = 'face front' + (c ? '' : ' none'); f.style.setProperty('--tc', c ? c.color : '#555');
+  f.innerHTML = c ? `<div class="tier">${esc(c.tierName)} · ${esc(c.timing)}</div><div class="name ${c.name.length > 13 ? 'xlong' : c.name.length > 9 ? 'long' : ''}">${esc(c.name)}</div>${showEffect ? `<div class="eff">${esc(c.effect)}</div>` : ''}` : `<div class="tier">증강 없음</div><div class="name">—</div>`;
+  el.classList.toggle('won', !!won);
+  const inner = el.querySelector('.inner');
+  if (open) setTimeout(() => inner.classList.add('open'), el.id === 'p2' ? 350 : 0); else inner.classList.remove('open');
+}
+function render(v) {
+  const m = v.match, stage = $('#stage');
+  if (!m || v.overlay.mode === 'hidden') { stage.classList.add('hide'); return; }
+  stage.classList.remove('hide');
+  $('#tour').textContent = v.tournament; $('#round').textContent = m.round || '대진';
+  const open = m.status === 'revealed' || m.status === 'done';
+  SFX.configure(v.overlay);
+  if (open && !lastOpen && m.id === lastMatch) { SFX.play('flip'); SFX.play(SFX.tierSound(m.p1.card), 0.2); SFX.play('flip', 0.35); SFX.play(SFX.tierSound(m.p2.card), 0.55); }
+  if (m.id !== lastMatch) { document.querySelectorAll('.inner').forEach(i => i.classList.remove('open')); lastMatch = m.id; lastOpen = false; seenCoin = (m.extras.coin || {}).t || 0; seenDice = (m.extras.lastDice || {}).t || 0; seenRandom = (m.extras.randomChar || {}).t || 0; }
+  fillSide($('#p1'), m.p1, open, v.overlay.showEffect !== false, m.winner === 'p1');
+  fillSide($('#p2'), m.p2, open, v.overlay.showEffect !== false, m.winner === 'p2');
+  const ex = m.extras || {}, chips = [];
+  if (open) {
+    for (const s of ['p1', 'p2']) if (ex['dice_' + s]) chips.push(`🎲 ${esc(m[s === 'p1' ? 'p2' : 'p1'].name)} · ${esc(ex['dice_' + s].label)} 버튼 봉인`);
+    if (ex.mirrorChar) chips.push(`🪞 미러전: ${esc(ex.mirrorChar.name)}`);
+  }
+  $('#extras').innerHTML = chips.map(c => `<div class="chip">${c}</div>`).join('');
+  // 동전·주사위·랜덤 캐릭터는 새로 나올 때 크게 띄움
+  if (ex.coin && ex.coin.t > seenCoin) { seenCoin = ex.coin.t; popup('🪙 운명의 화살', ex.coin.result + (ex.coin.winner ? ' → ' + m[ex.coin.winner].name + ' 승' : '')); }
+  if (ex.lastDice && ex.lastDice.t > seenDice) { seenDice = ex.lastDice.t; popup(`🎲 주사위 (1~${ex.lastDice.sides})${ex.lastDice.by ? ' · ' + m[ex.lastDice.by].name : ''}`, String(ex.lastDice.value)); }
+  if (ex.randomChar && ex.randomChar.t > seenRandom) { seenRandom = ex.randomChar.t; popup('🎰 랜덤 캐릭터' + (ex.randomChar.by ? ' · ' + m[ex.randomChar.by].name : ''), ex.randomChar.name); }
+  lastOpen = open;
+}
+poll('/api/overlay/poll', render, () => {});
+</script></body></html>

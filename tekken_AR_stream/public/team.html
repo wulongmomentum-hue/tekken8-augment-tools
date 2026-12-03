@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>증강 능력 대전 · 시청자 팀</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+<script src="/common.js"></script>
+<style>
+/* 시청자 팀 페이지 — 1:1 시청자 참여에서 시청자들이 함께 몰래 정하는 것 (휴대폰 우선) */
+:root{color-scheme:dark;--bg:#07080c;--panel:#12151d;--line:#262b38;--ink:#eef0f6;--sub:#9aa3b2;--gold:#f2c14e;--blue:#2b5fd9}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR","Malgun Gothic",sans-serif;min-height:100vh}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:#1a1e29;border-radius:12px;padding:10px 14px;min-height:44px;font-weight:700}
+button.go{background:var(--gold);color:#16110a;border-color:var(--gold)} button:disabled{opacity:.45}
+input[type=text]{width:100%;background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+h1,h2,h3{font-family:"Black Han Sans",sans-serif;font-weight:400;margin:0;line-height:1.2}
+.top{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:#0a0c12;position:sticky;top:0;z-index:5}
+.logo{font-family:"Black Han Sans",sans-serif;color:var(--gold);font-size:18px;margin-right:auto}
+.who{font-size:14px;color:var(--sub)} .who b{color:var(--ink)}
+main{max-width:640px;margin:0 auto;padding:16px 14px 60px}
+.hero{border-radius:18px;padding:20px 18px;text-align:center;background:linear-gradient(102deg,#0f2a6b,#08112b)}
+.hero h1{font-size:28px}.hero p{margin:6px 0 0;color:#dfe3ee;font-size:15px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:14px}
+.panel.turn{border:3px solid var(--gold);box-shadow:0 0 30px rgba(242,193,78,.2)}
+.sub{color:var(--sub);font-size:14px}
+.code{font-family:"Black Han Sans",sans-serif;font-size:56px;letter-spacing:4px;color:var(--gold);text-align:center;margin:8px 0}
+.cmd{display:flex;gap:8px;align-items:center;justify-content:center;font-size:22px;font-weight:900}.cmd code{background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:6px 14px}
+.timer{height:8px;border-radius:8px;background:#222838;overflow:hidden;margin-top:10px}.timer i{display:block;height:100%;background:linear-gradient(90deg,#f2c14e,#ff7a45)}
+.chars{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:12px}
+.ch{position:relative;padding:10px 6px;border-radius:10px;border:1px solid var(--line);background:#161a24;text-align:center;font-size:14px;font-weight:700;cursor:pointer;min-height:44px}
+.ch.sel{border-color:var(--gold);background:#2a2412;color:var(--gold)}
+.ch .v{position:absolute;top:-7px;right:-5px;background:var(--blue);color:#fff;border-radius:99px;font-size:11px;padding:0 6px}
+.prop{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin-top:8px;background:#161a24}
+.prop.mine{border-color:var(--gold)} .prop .t{flex:1} .prop .n{font-family:"Black Han Sans",sans-serif;font-size:22px;color:var(--gold);min-width:36px;text-align:center}
+.tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700;background:#1f2430;margin-left:6px}.tag.s{background:#3a1220;color:#ff9db0}
+.card{--tc:#888;border:3px solid var(--tc);border-radius:14px;padding:12px 14px;background:linear-gradient(155deg,color-mix(in srgb,var(--tc) 30%,#0b0d12),#0b0d12 65%)}
+.card .n{font-family:"Black Han Sans",sans-serif;font-size:20px}.card .e{font-size:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:#1a1e29;border:1px solid var(--gold);padding:10px 18px;border-radius:10px;opacity:0;transition:.2s;z-index:60;pointer-events:none}
+#toast.show{opacity:1;transform:translate(-50%,0)}#toast.bad{border-color:#ff6b6b}
+</style></head>
+<body>
+<div class="top"><div class="logo">시청자 팀</div><span class="who" id="who"></span></div>
+<main id="app"><p class="sub">불러오는 중...</p></main>
+<script>
+let SID = null, V = null;
+try { SID = localStorage.getItem('ar-pick-sid'); } catch {}
+const sel = {};      // 캐릭터 고르는 중인 것: key → [id]
+const typed = {};    // 쓰는 중인 글: key → { q, a, moves: [] } (다시 그려도 지워지지 않게)
+const card = c => c ? `<div class="card" style="--tc:${c.color}"><div class="sub">${esc(c.tierName)} · ${esc(c.timing)}</div><div class="n">${esc(c.name)}</div><div class="e">${esc(c.effect)}</div></div>` : '<div class="card" style="--tc:#444"><div class="n">증강 없음</div></div>';
+const timer = it => `<div class="timer"><i data-end="${it.endsAt}" data-total="${it.total}"></i></div>`;
+setInterval(() => document.querySelectorAll('.timer i').forEach(i => { const left = Math.max(0, +i.dataset.end - Date.now()); i.style.width = Math.min(100, left / (+i.dataset.total || 1) * 100) + '%'; const s = i.closest('.panel') && i.closest('.panel').querySelector('.secs'); if (s) s.textContent = Math.ceil(left / 1000) + '초'; }), 250);
+
+function itemHTML(it) {
+  const head = `<h3>${esc(it.title)}${it.secret ? '<span class="tag s">몰래 · 스트리머에게는 결과만 보여요</span>' : ''}</h3>
+    <div class="sub">남은 시간 <b class="secs"></b> · 참여 ${it.voters}명 · 시간이 끝나면 ${it.chars ? '가장 많이 받은 순으로 정해요 (표가 없으면 랜덤)' : '가장 많이 받은 제안으로 정해요'}</div>${timer(it)}`;
+  if (it.failed) return `<div class="panel">${head}<p>제안이 없어서 스트리머가 대신 정하는 중이에요.</p></div>`;
+  if (it.chars) {
+    const mine = it.chars.filter(c => c.mine).map(c => c.id), cur = sel[it.key] || (sel[it.key] = mine);
+    return `<div class="panel turn">${head}
+      <p class="sub" style="margin:10px 0 0">${it.n}개 골라서 <b>투표</b>를 눌러 주세요. 다시 고르면 표가 바뀌어요. 숫자는 지금까지 받은 표예요.</p>
+      <div class="chars">${it.chars.map(c => `<div class="ch ${cur.includes(c.id) ? 'sel' : ''}" data-ch="${esc(c.id)}" data-key="${esc(it.key)}" data-n="${it.n}">${esc(c.ko)}${c.votes ? `<span class="v">${c.votes}</span>` : ''}</div>`).join('')}</div>
+      <button class="go" style="width:100%;margin-top:12px" data-act="voteChars" data-key="${esc(it.key)}" ${cur.length === it.n ? '' : 'disabled'}>${cur.length}/${it.n} 투표${mine.length ? ' (바꾸기)' : ''}</button></div>`;
+  }
+  const t = typed[it.key] || (typed[it.key] = { q: '', a: '', moves: Array(it.n).fill('') });
+  const own = it.proposals.some(p => p.own);
+  const form = own ? '<p class="sub">내 제안을 냈어요. 다른 제안이 더 좋으면 그쪽에 투표해도 돼요.</p>' : it.kind === 'sphinxQ'
+    ? `<div style="margin-top:10px"><input type="text" maxlength="120" placeholder="철권 OX 문제 (예: 카즈야의 풍신권은 상단이다)" data-typed="${esc(it.key)}" data-f="q" value="${esc(t.q)}">
+       <div class="row"><button data-act="ans" data-key="${esc(it.key)}" data-a="O" class="${t.a === 'O' ? 'go' : ''}">정답 O</button><button data-act="ans" data-key="${esc(it.key)}" data-a="X" class="${t.a === 'X' ? 'go' : ''}">정답 X</button></div>
+       <button class="go" style="width:100%;margin-top:10px" data-act="propose" data-key="${esc(it.key)}">이 문제 제안하기</button></div>`
+    : `<div style="margin-top:10px">${t.moves.map((mv, i) => `<input type="text" maxlength="40" style="margin-top:6px" placeholder="금지할 기술명 ${it.n > 1 ? i + 1 : ''}" data-typed="${esc(it.key)}" data-f="m${i}" value="${esc(mv)}">`).join('')}
+       <button class="go" style="width:100%;margin-top:10px" data-act="propose" data-key="${esc(it.key)}">제안하기</button></div>`;
+  const list = it.proposals.length ? it.proposals.map(p => `<div class="prop ${p.mine ? 'mine' : ''}"><div class="n">${p.votes}</div><div class="t">${it.kind === 'sphinxQ' ? `${esc(p.q)} <span class="tag">정답 ${esc(p.a)}</span>` : p.moves.map(x => `「${esc(x)}」`).join(' ')}<div class="sub">${esc(p.name)} 님 제안</div></div>
+      <button data-act="voteProp" data-key="${esc(it.key)}" data-id="${esc(p.id)}" ${p.mine ? 'disabled' : ''}>${p.mine ? '투표함' : '투표'}</button></div>`).join('') : '<p class="sub">아직 제안이 없어요. 먼저 내 보세요!</p>';
+  return `<div class="panel turn">${head}${form}<h3 style="margin-top:14px;font-size:18px">제안 (표 많은 순)</h3>${list}</div>`;
+}
+function render() {
+  const j = V;
+  if (!j.bound) {
+    $('#who').textContent = '';
+    $('#app').innerHTML = `<div class="hero"><h1>시청자 팀 참여</h1><p>스트리머와 싸우는 시청자 팀이 운명 지정 · 스핑크스 문제처럼 몰래 정하는 것을 여기서 함께 정해요.</p></div>
+      <div class="panel"><h3>1. 채팅으로 본인 확인</h3><p class="sub">방송 채팅창에 아래처럼 쳐 주세요. 한 사람이 한 표씩만 낼 수 있게 확인하는 거예요.</p>
+      <div class="code">${esc(j.code)}</div><div class="cmd">채팅에 <code>!인증 ${esc(j.code)}</code></div></div>`;
+    return;
+  }
+  $('#who').innerHTML = `<b>${esc(j.name)}</b> 님`;
+  const T = j.team;
+  if (!T || !T.on) { $('#app').innerHTML = `<div class="panel"><h3>지금은 시청자 팀 경기가 아니에요</h3><p class="sub">스트리머가 1:1 시청자 참여에서 상대(또는 스트리머) 쪽을 "채팅 투표"로 정하면 여기서 함께 정할 수 있어요. 페이지를 열어 두면 자동으로 바뀌어요.</p></div>`; return; }
+  const m = T.match;
+  let h = `<div class="hero"><h1>${esc(T.teamName || '시청자 팀')} vs ${esc(T.streamer)}</h1><p>${m ? esc(m.round) : '경기 준비 중'}</p></div>`;
+  if (T.items.length) h += T.items.map(itemHTML).join('');
+  else if (T.vote) h += `<div class="panel turn"><h3>지금은 채팅 투표 중이에요</h3><p>${esc(T.vote.title || '')}</p><p class="sub">채팅창에 ${T.vote.options.map(o => `<b>${o.n}</b> ${esc(o.label)}`).join(' · ')}</p></div>`;
+  else h += `<div class="panel"><h3>지금 함께 정할 것은 없어요</h3><p class="sub">운명 지정 · 캐릭터 밴 · 거울 · 봉인술 · 스핑크스 문제처럼 우리 팀이 정할 게 생기면 여기에 떠요. O/X · 동전 면 같은 건 채팅 투표로 해요.</p></div>`;
+  if (m && m.ours) h += `<div class="panel"><h3>이번 경기 증강</h3><div class="row"><div><div class="sub">우리 팀</div>${card(m.ours)}</div><div><div class="sub">${esc(T.streamer)}</div>${card(m.theirs)}</div></div></div>`;
+  if (m && m.notes.length) h += `<div class="panel"><h3 style="font-size:18px">진행</h3>${m.notes.map(n => `<div class="sub">· ${esc(n)}</div>`).join('')}</div>`;
+  $('#app').innerHTML = h;
+}
+// 입력 중에는 다시 그리지 않음 (쓰던 글이 날아가지 않게)
+let pending = false;
+function onData(j) { V = j; if (document.activeElement && document.activeElement.matches('input[data-typed]')) { pending = true; return; } render(); }
+document.addEventListener('focusout', () => setTimeout(() => { if (pending && !(document.activeElement && document.activeElement.matches('input[data-typed]'))) { pending = false; render(); } }, 150));
+document.addEventListener('input', e => {
+  const i = e.target.closest('input[data-typed]'); if (!i) return;
+  const t = typed[i.dataset.typed]; if (!t) return;
+  if (i.dataset.f === 'q') t.q = i.value; else t.moves[+i.dataset.f.slice(1)] = i.value;
+});
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-ch]');
+  if (c) { const k = c.dataset.key, n = +c.dataset.n, s = sel[k] = (sel[k] || []).slice(); const i = s.indexOf(c.dataset.ch); if (i >= 0) s.splice(i, 1); else { if (n === 1) s.length = 0; if (s.length < n) s.push(c.dataset.ch); } render(); return; }
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const a = b.dataset.act, key = b.dataset.key, send = team => post('/api/me/action', { sid: SID, team });
+  if (a === 'voteChars') { b.disabled = true; send({ key, ids: sel[key] }).then(() => toast('투표했어요!')).catch(err => { toast(err.message, true); b.disabled = false; }); }
+  if (a === 'ans') { typed[key].a = b.dataset.a; render(); }
+  if (a === 'propose') { const t = typed[key]; b.disabled = true; send({ key, propose: { q: t.q, a: t.a, moves: t.moves } }).then(() => toast('제안했어요! 내 제안에 자동으로 1표')).catch(err => { toast(err.message, true); b.disabled = false; }); }
+  if (a === 'voteProp') { b.disabled = true; send({ key, vote: b.dataset.id }).then(() => toast('투표했어요!')).catch(err => { toast(err.message, true); b.disabled = false; }); }
+});
+(async function start() {
+  try { const r = await post('/api/me/hello', { sid: SID }); SID = r.sid; try { localStorage.setItem('ar-pick-sid', SID); } catch {} }
+  catch (e) { $('#app').innerHTML = `<div class="panel">${esc(e.message)}</div>`; return; }
+  poll('/api/me/poll?team=1&sid=' + encodeURIComponent(SID), onData, err => { if (/세션/.test(err)) { try { localStorage.removeItem('ar-pick-sid'); } catch {} location.reload(); } });
+})();
+</script></body></html>

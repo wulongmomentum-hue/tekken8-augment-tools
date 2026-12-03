@@ -1,0 +1,269 @@
+// 철권8 증강 능력 대전 · 시청자 참여 — 치지직 방송 중 시청자와 가볍게 하는 증강 게임 (의존성 없음, Node 22+)
+// 대회 프로그램(tekken_AR) · 파티 모드(tekken_AR_party)와 따로 돌아가는 별개의 프로그램입니다.
+// 실행: start.bat (이 PC에서만) / start-lan.bat (같은 공유기의 송출 PC OBS에서도 오버레이를 열 수 있게)
+// 시청자가 몰래 카드를 고르는 "링크 선택"은 조작 화면에서 온라인 주소(cloudflared 터널)를 켜면 쓸 수 있습니다.
+// 조작 화면  http://localhost:3400/
+// 오버레이   http://localhost:3400/overlay.html  (OBS 브라우저 소스 1920x1080 — 투표 · 대기열 · VS 연출 한 번에)
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { spawn } = require('child_process');
+const { createAuth } = require('./auth');
+const { createStream } = require('./stream');
+const { createChzzk } = require('./chzzk');
+const { createTour } = require('./tour');
+const { createDuel } = require('./duel');
+const crypto = require('crypto');
+
+const ROOT = __dirname;
+const PORT = Number(process.env.PORT) || 3400;
+const LAN = process.env.AR_LAN === '1';
+const PUBLIC = path.join(ROOT, 'public');
+const deck = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'augments.json'), 'utf8'));
+const chars = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'characters.json'), 'utf8'));
+const CONFIG_FILE = path.join(ROOT, 'stream-config.json');
+let cfg = { channel: '', channelB: '', active: 'match', online: false };   // active: 방송에 쓰는 모드 (match = 1:1 시청자 참여, tour = 미니 토너먼트, duel = 스트리머 대전)
+try { cfg = { ...cfg, ...JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) }; } catch {}
+
+// ---------------- 변경 알림 (롱폴링) ----------------
+let rev = 1;
+const waiters = new Set();
+function touch() { rev++; for (const w of [...waiters]) w(); }
+function waitFor(req, since, respond) {
+  if (rev !== since) return respond();
+  let done = false;
+  const fire = () => { if (done) return; done = true; waiters.delete(fire); clearTimeout(t); respond(); };
+  const t = setTimeout(fire, 25000); waiters.add(fire);
+  req.on('close', () => { done = true; waiters.delete(fire); clearTimeout(t); });
+}
+
+const stream = createStream({ deck, chars, file: path.join(ROOT, 'stream.json'), onChange: touch });
+const tour = createTour({ deck, chars, file: path.join(ROOT, 'tour.json'), onChange: touch, streamerName: () => stream.raw().streamer,
+  getSettings: () => ({ bareDigits: stream.raw().settings.bareDigits, probs: stream.raw().eng.settings.probs, linkSec: stream.raw().settings.linkSec }) });
+const duel = createDuel({ deck, chars, file: path.join(ROOT, 'duel.json'), onChange: touch });
+setInterval(() => { stream.voteTimer(); tour.voteTimer(); duel.voteTimer(); }, 250).unref();
+const saveCfg = () => fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
+const auth = createAuth({ file: path.join(ROOT, 'sessions.json'), onChange: touch });
+// 채팅 기록은 항상 1:1 쪽에 쌓고(조작 화면 공용), 명령어는 방송에 쓰는 모드로만 보냄. "!인증 1234"는 링크 인증.
+function onChat(c) {
+  const am = String(c.msg || '').trim().match(/^!인증\s*(\d{4})$/);
+  if (am) { auth.bind(am[1], c.hash, c.name); stream.chat({ ...c, keepOnly: true }); return; }
+  if (cfg.active === 'duel') { stream.chat({ ...c, keepOnly: true }); duel.chat('a', c); return; }
+  if (cfg.active === 'tour') { stream.chat({ ...c, keepOnly: true }); tour.chat(c); } else stream.chat(c);
+}
+const chzzk = createChzzk({ onChat, onStatus: s => { if (s && s.channelName) duel.autoName('a', s.channelName); touch(); } });
+// 스트리머 대전: 상대 스트리머 방송 채팅 (b 쪽)
+const chzzkB = createChzzk({ onChat: c => { if (cfg.active === 'duel') duel.chat('b', c); }, onStatus: s => { if (s && s.channelName) duel.autoName('b', s.channelName); touch(); } });
+const tokenOk = k => { const t = duel.token(); return typeof k === 'string' && k.length === t.length && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(t)); };
+const guestLinks = () => tunnel.url ? { control: `${tunnel.url}/duel.html?k=${duel.token()}`, overlay: `${tunnel.url}/duel-overlay.html?k=${duel.token()}`, vs: `${tunnel.url}/overlay-vs.html?k=${duel.token()}` } : null;
+// 스트리머 대전 조작 (role: a = 주최 스트리머, b = 상대 스트리머)
+function duelOp(role, type, p) {
+  const A = role === 'a';
+  const need = () => { if (!A) throw new Error('주최 스트리머만 할 수 있어요.'); };
+  const OPS = {
+    setup: () => duel.setup(p, role),
+    settings: () => { need(); duel.setSettings(p); },
+    overlay: () => { need(); duel.setOverlay(p); },
+    reset: () => { need(); duel.reset(); },
+    next: () => duel.next(),
+    winner: () => duel.winner(p.side, A ? duel.raw().sides.a.name : duel.raw().sides.b.name),
+    cancel: () => { need(); duel.cancelMatch(); },
+    choose: () => duel.choose(role, p.key, p.k),
+    random: () => duel.randomPick(role, p.key),
+    voteClose: () => duel.voteClose(role, p.k),
+    voteExtend: () => duel.voteExtend(role, p.sec),
+    reroll: () => duel.useReroll(role),
+    standPick: () => duel.standPick(role, p.name, { random: !!p.random }),
+    ask: () => duel.answerAsk(role, p.id, p.value),
+    gameStart: () => duel.gameStart(p.on !== false, A ? duel.raw().sides.a.name : duel.raw().sides.b.name),
+    sideSwap: () => duel.sideSwap(role),   // 각자 자기 방송 화면만 바뀜
+    gm: () => { need(); duel.gm(p.action, p.side, p.arg); },
+    channel: () => {
+      if (A && p.side !== 'b') { const id = chzzk.start(p.channel); cfg.channel = id; duel.setChannel('a', id); }
+      else { const id = chzzkB.start(p.channel); cfg.channelB = id; duel.setChannel('b', id); }
+      saveCfg();
+    },
+    channelStop: () => { if (A && p.side !== 'b') { chzzk.stop(); cfg.channel = ''; duel.setChannel('a', ''); } else { chzzkB.stop(); cfg.channelB = ''; duel.setChannel('b', ''); } saveCfg(); },
+    newToken: () => { need(); duel.newToken(); },
+    cheerAdjust: () => { need(); duel.cheerAdjust(p.side, p.pts); },
+    fakeChat: () => { need(); const name = String(p.name || '테스트').trim() || '테스트'; duel.chat(p.side === 'b' ? 'b' : 'a', { hash: 'test:' + name, name, msg: p.msg, donation: !!p.donation, amount: p.amount }); },
+    useHere: () => { need(); if (stream.raw().vote) throw new Error('1:1 쪽 투표를 먼저 마감하세요.'); cfg.active = 'duel'; saveCfg(); },
+    online: () => { need(); if (p.on) { cfg.online = true; saveCfg(); startTunnel(); } else { cfg.online = false; saveCfg(); stopTunnel(); } },
+  };
+  if (!OPS[type]) throw new Error('알 수 없는 동작: ' + type);
+  OPS[type]();
+}
+const active = () => cfg.active === 'tour' ? tour : stream;
+
+// ---------------- 온라인 주소 (링크 선택용 cloudflared 터널) ----------------
+const tunnel = { status: 'off', url: null, message: '' };
+let tunnelProc = null;
+function startTunnel() {
+  if (tunnelProc) return;
+  const cands = [path.join(ROOT, 'cloudflared.exe'), path.join(ROOT, 'cloudflared'), path.join(ROOT, '..', 'tekken_AR', 'cloudflared.exe'), path.join(ROOT, '..', 'tekken_AR_party', 'cloudflared.exe'),
+    path.join(ROOT, '..', 'Tekken_banpick', 'tekken8-banpick', 'cloudflared.exe'), path.join(ROOT, '..', 'Tekken_banpick', 'tekken8-banpick-rooms', 'cloudflared.exe'), 'cloudflared'];
+  tunnel.status = 'starting'; tunnel.message = '온라인 주소를 만드는 중... (10초쯤 걸려요)'; touch();
+  const next = i => {
+    const b = cands[i];
+    if (!b) { tunnel.status = 'error'; tunnel.message = 'cloudflared 프로그램을 찾을 수 없어요. tekken_AR 폴더의 cloudflared.exe를 이 폴더에 복사해 주세요.'; tunnelProc = null; touch(); return; }
+    if (b.includes(path.sep) && !fs.existsSync(b)) return next(i + 1);
+    const pr = spawn(b, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true });
+    let started = false;
+    pr.on('error', e => { if (!started && e.code === 'ENOENT') next(i + 1); else { tunnel.status = 'error'; tunnel.message = e.message; tunnelProc = null; touch(); } });
+    const onData = d => { started = true; const m = String(d).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && tunnel.url !== m[0]) { tunnel.url = m[0]; tunnel.status = 'up'; tunnel.message = '온라인 주소 준비됨'; console.log(`  ✔ 링크 선택 주소: ${tunnel.url}`); touch(); } };
+    pr.stdout.on('data', onData); pr.stderr.on('data', onData);
+    pr.on('exit', code => { if (tunnelProc === pr) { tunnelProc = null; tunnel.url = null; tunnel.status = cfg.online ? 'error' : 'off'; tunnel.message = cfg.online ? `온라인 주소가 끊겼어요 (코드 ${code}). 다시 켜 주세요.` : ''; touch(); } });
+    tunnelProc = pr;
+  };
+  next(0);
+}
+function stopTunnel() { const pr = tunnelProc; tunnelProc = null; try { pr && pr.kill(); } catch {} tunnel.status = 'off'; tunnel.url = null; tunnel.message = ''; touch(); }
+process.on('exit', () => { try { tunnelProc && tunnelProc.kill(); } catch {} });
+['SIGINT', 'SIGTERM', 'SIGHUP'].forEach(sg => process.on(sg, () => { try { tunnelProc && tunnelProc.kill(); } catch {} process.exit(0); }));
+
+const ops = {
+  setup: p => stream.setup(p),
+  settings: p => stream.setSettings(p),
+  overlay: p => stream.setOverlay(p),
+  reset: p => stream.reset(p),
+  next: p => stream.next(p),
+  winner: p => stream.winner(p.side),
+  cancel: () => stream.cancelMatch(),
+  choose: p => stream.choose(p.key, p.k),
+  voteClose: p => stream.voteClose(p.k), teamClose: p => stream.teamClose(p.key),
+  voteExtend: p => stream.voteExtend(p.sec),
+  queueAdd: p => { const n = String(p.name || '').trim(); if (!n) throw new Error('이름을 넣어 주세요.'); stream.queueJoin('host:' + n, n, { by: 'host' }); },
+  queueRemove: p => stream.queueLeave(p.hash),
+  queueClear: () => stream.queueClear(),
+  gm: p => stream.gm(p.action, p.side, p.arg),
+  standPick: p => stream.standPick(p.name, { random: !!p.random }),
+  ask: p => stream.answerAsk(p.id, p.value), tourAsk: p => tour.answerAsk(p.id, p.value),
+  gameStart: p => stream.gameStart(p.on !== false), tourGameStart: p => tour.gameStart(p.on !== false),
+  sideSwap: () => stream.sideSwap(), tourSideSwap: () => tour.sideSwap(), tourUndoGame: () => tour.undoGame(),
+  banSet: p => stream.banSet(p.side, p.ids), banRandom: p => stream.banRandom(p.side), banRemove: p => stream.banRemove(p.side, p.id),
+  fateSubmit: p => stream.fateSubmit(p.side, p.ids), fatePick: p => stream.fatePick(p.side, p.id), fateRandom: p => stream.fateRandom(p.side),
+  tourFateSubmit: p => tour.fateSubmit(p.side, p.ids), tourFatePick: p => tour.fatePick(p.side, p.id), tourFateRandom: p => tour.fateRandom(p.side),
+  arrowPick: p => stream.arrowPick(p.side, p.call), arrowRandom: p => stream.arrowRandom(p.side),
+  tourArrowPick: p => tour.arrowPick(p.side, p.call), tourArrowRandom: p => tour.arrowRandom(p.side),
+  tourBanSet: p => tour.banSet(p.side, p.ids), tourBanRandom: p => tour.banRandom(p.side), tourBanRemove: p => tour.banRemove(p.side, p.id),
+  chzzkConnect: p => { const id = chzzk.start(p.channel); cfg.channel = id; saveCfg(); },
+  chzzkStop: () => { chzzk.stop(); cfg.channel = ''; saveCfg(); },
+  fakeChat: p => { const name = String(p.name || '테스트').trim() || '테스트'; onChat({ hash: 'test:' + name, name, msg: p.msg }); },
+  onlineStart: () => { cfg.online = true; saveCfg(); startTunnel(); },
+  onlineStop: () => { cfg.online = false; saveCfg(); stopTunnel(); },
+  setActive: p => { if (!['match', 'tour', 'duel'].includes(p.mode)) throw new Error('모드 오류'); if (cfg.active !== p.mode && stream.raw().vote) throw new Error('1:1 쪽 투표를 먼저 마감하세요.'); cfg.active = p.mode; saveCfg(); },
+  // 미니 토너먼트
+  tourSetup: p => tour.setup(p), tourSignup: () => { if (stream.raw().vote) throw new Error('1:1 쪽 투표를 먼저 마감하세요.'); tour.openSignup(); cfg.active = 'tour'; saveCfg(); }, tourAdd: p => tour.addEntry(p.name), tourRemove: p => tour.removeEntry(p.hash),
+  tourStart: () => tour.start(), tourCancel: () => tour.cancel(), tourChoose: p => tour.choose(p.key, p.k), tourVoteClose: p => tour.voteClose(p.k), tourVoteExtend: p => tour.voteExtend(p.sec),
+  tourForce: () => tour.forceAll(), tourWinner: p => tour.winner(p.side), tourGm: p => tour.gm(p.action, p.side, p.arg),
+};
+
+// ---------------- 보안 ----------------
+// 조작 화면과 조작 API는 이 PC에서만. LAN 모드에서는 오버레이(보기 전용)만 같은 공유기에서 열 수 있음.
+const LOOPBACK = ['127.0.0.1', '::1', '::ffff:127.0.0.1'];
+const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'x-real-ip', 'cf-connecting-ip', 'cf-ray', 'cdn-loop', 'true-client-ip'];
+const viaProxy = req => PROXY_HEADERS.some(h => req.headers[h] !== undefined);
+const isLocal = req => LOOPBACK.includes(req.socket.remoteAddress) && !viaProxy(req);
+const isPrivate = a => /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a || '');
+const SKIN_FILES = ['/skins/ymsb02/BoxTeam1p.png', '/skins/ymsb02/BoxTeam2p.png', '/skins/ymsb02/BoxScore1p.png', '/skins/ymsb02/BoxScore2p.png', '/skins/ymsb02/BoxStage.png', '/skins/ymsb02/mask-rounds.png'];   // 게임 중 점수판 그림 (YMSB 스킨 02)
+const OVERLAY_FILES = ['/overlay.html', '/overlay-vs.html', '/duel-overlay.html', '/sfx.js', '/vs-fx.js', '/common.js', '/style.css', ...SKIN_FILES];   // host-common.js · tour.html 은 이 PC 전용
+// 터널(인터넷)로 들어온 시청자에게 열어 주는 것: 증강 선택 페이지와 그 API뿐
+const REMOTE_FILES = ['/', '/pick.html', '/team.html', '/common.js', '/asks-ui.js'];   // team.html: 1:1 시청자 팀 페이지
+// 상대 스트리머(스트리머 대전)에게 터널로 열어 주는 것: 조작 화면 · 오버레이 · VS 화면 (API는 토큰 확인)
+const DUEL_REMOTE_FILES = ['/duel.html', '/duel-overlay.html', '/overlay-vs.html', '/common.js', '/sfx.js', '/vs-fx.js', '/asks-ui.js', '/style.css', '/host.css', ...SKIN_FILES];
+const sameOrigin = req => { if (req.headers['x-ar'] !== '1') return false; const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon' };
+const json = (res, code, obj) => { if (res.writableEnded) return; res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+const readBody = req => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > 1e6) req.destroy(); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { no(new Error('잘못된 요청')); } }); });
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x'), Pn = url.pathname;
+  res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
+  const local = isLocal(req);
+  const overlayOk = local || (LAN && isPrivate(req.socket.remoteAddress) && !viaProxy(req));
+  const isOverlayReq = Pn === '/api/overlay' || Pn === '/api/vs' || Pn === '/api/duel/overlay' || Pn === '/api/duel/vs' || OVERLAY_FILES.includes(Pn);   // 송출 PC(같은 공유기) OBS에서 열 수 있는 것
+  const viaTunnel = !local && LOOPBACK.includes(req.socket.remoteAddress) && viaProxy(req) && !!tunnel.url;   // cloudflared가 이 PC 안에서 넘겨 준 요청
+  const isPickReq = REMOTE_FILES.includes(Pn) || Pn.startsWith('/api/me/');
+  const isDuelGuest = DUEL_REMOTE_FILES.includes(Pn) || Pn.startsWith('/api/duel/g/') || Pn === '/api/duel/vs' || Pn === '/api/duel/overlay';
+  if (!local && !(isOverlayReq && overlayOk) && !(viaTunnel && (isPickReq || isDuelGuest))) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('이 PC에서만 열 수 있습니다.'); }
+  try {
+    // ----- 시청자 증강 선택 (링크) -----
+    if (Pn.startsWith('/api/me/')) {
+      if (req.headers['x-ar'] !== '1') return json(res, 403, { ok: false, error: '잘못된 요청' });
+      if (Pn === '/api/me/hello' && req.method === 'POST') { const { sid } = await readBody(req); const se = auth.hello(sid); return json(res, 200, { ok: true, sid: se.sid }); }
+      if (Pn === '/api/me/reset' && req.method === 'POST') { const { sid } = await readBody(req); if (!auth.reset(sid)) throw new Error('다시 열어 주세요.'); touch(); return json(res, 200, { ok: true }); }
+      if (Pn === '/api/me/poll') {
+        const sid = url.searchParams.get('sid');
+        return waitFor(req, Number(url.searchParams.get('rev')), () => {
+          const se = auth.get(sid); if (!se) return json(res, 401, { ok: false, error: '세션이 끝났어요. 페이지를 새로 고쳐 주세요.' });
+          se.lastSeen = Date.now();
+          if (!se.hash) return json(res, 200, { rev, bound: false, code: se.code });
+          return json(res, 200, { rev, bound: true, name: se.name, view: active().personal(se.hash), team: url.searchParams.get('team') && cfg.active === 'stream' ? stream.teamPersonal(se.hash) : null });
+        });
+      }
+      if (Pn === '/api/me/action' && req.method === 'POST') {
+        const { sid, key, k, ban, coin, fateIds, fateId, ask, team } = await readBody(req);
+        const se = auth.get(sid); if (!se || !se.hash) throw new Error('먼저 채팅으로 인증해 주세요.');
+        if (team) { if (cfg.active !== 'stream') throw new Error('지금은 시청자 팀 페이지를 쓰지 않아요.'); stream.teamAct(se.hash, se.name, team); return json(res, 200, { ok: true }); }
+        if (ask) active().linkAsk(se.hash, ask); else if (fateIds || fateId) active().linkFate(se.hash, fateIds ? { ids: fateIds } : { id: fateId }); else if (coin) active().linkArrow(se.hash, coin); else if (ban) active().linkBan(se.hash, ban); else active().linkPick(se.hash, key, k);
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 404, { ok: false });
+    }
+    // ----- 스트리머 대전: 상대 스트리머(토큰) · 오버레이 -----
+    if (Pn.startsWith('/api/duel/g/') || Pn === '/api/duel/vs' || Pn === '/api/duel/overlay') {
+      if (req.headers['x-ar'] !== '1' && req.method === 'POST') return json(res, 403, { ok: false, error: '잘못된 요청' });
+      const k = url.searchParams.get('k');
+      const side = Pn === '/api/duel/overlay' ? (url.searchParams.get('side') === 'b' || k ? 'b' : 'a') : 'b';
+      const okK = tokenOk(k);
+      if (Pn === '/api/duel/vs') { if (!local && !overlayOk && !okK) return json(res, 403, { ok: false, error: '링크가 바뀌었어요. 주최 스트리머에게 새 링크를 받아 주세요.' }); return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...duel.vsView(k ? 'b' : 'a'), rev })); }
+      if (Pn === '/api/duel/overlay') { if (!(side === 'a' ? (local || overlayOk) : (okK || (local && !k)))) return json(res, 403, { ok: false, error: '링크가 바뀌었어요. 주최 스트리머에게 새 링크를 받아 주세요.' }); return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...duel.overlayView(side), rev, active: cfg.active })); }
+      if (Pn === '/api/duel/g/poll') { if (!okK) return json(res, 403, { ok: false, error: '링크가 바뀌었어요. 주최 스트리머에게 새 링크를 받아 주세요.' }); return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...duel.view('b'), rev, chzzk: chzzkB.status(), active: cfg.active })); }
+      if (Pn === '/api/duel/g/action' && req.method === 'POST') { const { k: bk, type, ...p } = await readBody(req); if (!tokenOk(bk)) throw new Error('링크가 바뀌었어요. 주최 스트리머에게 새 링크를 받아 주세요.'); duelOp('b', type, p); touch(); return json(res, 200, { ok: true }); }
+      return json(res, 404, { ok: false });
+    }
+    if (Pn === '/api/overlay') return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...stream.overlayView(), rev, chat: chzzk.status().status, active: cfg.active, tour: cfg.active === 'tour' ? tour.overlayView(stream.raw().settings.showCounts) : null, teamUrl: tunnel.url ? tunnel.url + '/team.html' : null, pickUrl: tunnel.url }));
+    if (Pn === '/api/vs') return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...(cfg.active === 'duel' ? duel.vsView('a') : cfg.active === 'tour' ? tour.vsView(stream.raw().overlay) : stream.vsView()), rev }));
+    if (Pn.startsWith('/api/')) {
+      if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '조작 화면에서만 가능합니다.' });
+      if (Pn === '/api/poll') return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...stream.view(), rev, chzzk: chzzk.status(), lan: LAN ? lanUrls() : null, port: PORT, active: cfg.active, tourStatus: tour.raw().status, tunnel, authed: auth.count().bound }));
+      if (Pn === '/api/tour/poll') return waitFor(req, Number(url.searchParams.get('rev')), () => { const sv = stream.view(); json(res, 200, { ...tour.view(), rev, chzzk: chzzk.status(), active: cfg.active, chat: sv.chat, overlay: sv.overlay, streamer: sv.streamer, bareDigits: sv.settings.bareDigits, linkSec: sv.settings.linkSec, lan: LAN ? lanUrls() : null, matchPhase: sv.phase, tunnel, authed: auth.count().bound }); });
+      if (Pn === '/api/duel/poll') return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...duel.view('a'), rev, chzzk: chzzk.status(), chzzkB: chzzkB.status(), active: cfg.active, tunnel, guest: guestLinks(), port: PORT }));
+      if (Pn === '/api/duel/action' && req.method === 'POST') { const { type, ...p } = await readBody(req); duelOp('a', type, p); touch(); return json(res, 200, { ok: true }); }
+      if (Pn === '/api/action' && req.method === 'POST') {
+        const { type, ...p } = await readBody(req);
+        if (!ops[type]) throw new Error('알 수 없는 동작: ' + type);
+        ops[type](p); touch();
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 404, { ok: false });
+    }
+  } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+  let p = decodeURIComponent(Pn); if (p === '/') p = viaTunnel ? '/pick.html' : '/index.html';
+  const file = path.normalize(path.join(PUBLIC, p));
+  if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, buf) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(buf);
+  });
+});
+function lanUrls() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal && isPrivate(a.address)) out.push(`http://${a.address}:${PORT}/overlay.html`);
+  return out;
+}
+
+server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
+  console.log('\n  철권8 증강 능력 대전 · 시청자 참여 실행 중' + (LAN ? '  [같은 공유기 오버레이 허용]' : '  [이 PC 전용]'));
+  console.log(`  ▸ 조작 화면  http://localhost:${PORT}/`);
+  console.log(`  ▸ 오버레이   http://localhost:${PORT}/overlay.html  (OBS 브라우저 소스 1920x1080)`);
+  if (LAN) for (const u of lanUrls()) console.log(`  ▸ 송출 PC용  ${u}`);
+  console.log('');
+  if (cfg.channel) { try { chzzk.start(cfg.channel); } catch {} }
+  if (cfg.channelB) { try { chzzkB.start(cfg.channelB); } catch {} }
+  if (cfg.online) startTunnel();
+});
+server.on('error', e => { console.log(e.code === 'EADDRINUSE' ? `  ✖ ${PORT}번 포트를 이미 쓰고 있습니다. 프로그램이 이미 켜져 있는지 확인하세요.` : '  ✖ ' + e.message); process.exit(1); });

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>증강 능력 대전 · 스트리머 대전 오버레이</title>
+<!-- 스트리머 대전 오버레이 (OBS 브라우저 소스 1920x1080). 각 스트리머가 자기 방송에 넣습니다.
+     주최 스트리머: http://localhost:3400/duel-overlay.html   상대 스트리머: 조작 화면에 나오는 링크(?k=...)
+     내 쪽 투표 · 응원 게이지 · 점수 · VS 연출을 보여 주고, 상대 쪽 후보와 투표는 공개 전까지 숨깁니다. -->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+<script src="/common.js"></script><script src="/sfx.js"></script>
+<style>
+  html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transparent;font-family:"Noto Sans KR","Malgun Gothic",sans-serif;color:#fff}
+  iframe#vs{position:absolute;inset:0;width:1920px;height:1080px;border:0;pointer-events:none;background:transparent}
+  .bh{font-family:"Black Han Sans",sans-serif;font-weight:400}
+  #score{position:absolute;left:36px;top:30px;padding:12px 22px;border-radius:14px;background:rgba(8,9,14,.84);border:2px solid #2a3040;transition:opacity .4s}
+  #score .t{font-size:20px;color:#f2c14e}#score .s{font-size:36px;display:flex;gap:14px;align-items:center}#score .s b{color:#ff8a98}#score .s i{color:#8fb1ff;font-style:normal}#score .goal{font-size:18px;color:#9aa3b2}
+  /* 응원 게이지 */
+  #cheer{position:absolute;right:36px;top:30px;width:430px;padding:14px 18px;border-radius:14px;background:rgba(8,9,14,.86);border:2px solid #2a3040;transition:opacity .4s}
+  #cheer h4{margin:0 0 6px;font-size:22px}#cheer .hint{font-size:17px;color:#f2c14e;font-weight:900;margin-bottom:8px}
+  .cg{margin-top:8px}.cg .nm{display:flex;justify-content:space-between;font-size:20px;font-weight:900}.cg .nm .tk{color:#7ff0bd}
+  .cg .bar{height:16px;border-radius:9px;background:#222838;overflow:hidden;margin-top:4px}.cg .bar i{display:block;height:100%;transition:width .4s}
+  .cg.a .bar i{background:linear-gradient(90deg,#ff5d73,#ffb36b)}.cg.b .bar i{background:linear-gradient(90deg,#4d7cff,#7fe0ff)}
+  .cg.me .nm span:first-child::after{content:' (우리)';color:#f2c14e;font-size:16px}
+  .cg.full .bar{box-shadow:0 0 14px #f2c14e}
+  #feed{font-size:16px;color:#cfd5e2;margin-top:8px;min-height:20px}
+  #cheer.compact .hint,#cheer.compact #feed,#cheer.compact h4{display:none}#cheer.compact{padding:10px 16px}   /* VS 연출 중엔 이름을 가리지 않게 작게 */
+  /* 게임 중: 철권 체력바를 가리지 않게 아래 가운데로 작게 */
+  #cheer.ig{top:auto;bottom:22px;right:50%;transform:translateX(50%);width:560px;padding:8px 16px;background:rgba(8,9,14,.72)}#cheer.ig .hint,#cheer.ig h4{display:none}#cheer.ig .cg{margin-top:4px}#cheer.ig .cg .nm{font-size:16px}#cheer.ig .bar{height:10px}#cheer.ig #feed{font-size:14px;margin-top:4px;min-height:0}
+  #cheer .igscore{display:none;text-align:center;font-family:'Black Han Sans',sans-serif;font-size:22px}#cheer.ig .igscore{display:block}
+  /* 투표 패널 */
+  #vote{position:absolute;left:50%;top:var(--votey,50%);width:var(--votew,1300px);transform:translate(-50%,calc(-50% + 40px));opacity:0;transition:opacity .35s,transform .45s cubic-bezier(.2,1.2,.4,1);padding:20px 26px 22px;border-radius:22px;background:linear-gradient(180deg,rgba(14,16,24,.95),rgba(8,9,14,.97));border:3px solid #f2c14e;box-shadow:0 0 40px rgba(242,193,78,.35)}
+  #vote.on{opacity:1;transform:translate(-50%,-50%)}   /* 화면 가운데: 양쪽 아래 캠·버츄얼 화면을 가리지 않게 */
+  body.vote-bottom #vote{top:auto;bottom:34px;transform:translate(-50%,40px);width:var(--votew,1600px)}body.vote-bottom #vote.on{transform:translate(-50%,0)}
+  #vote .head{display:flex;align-items:baseline;gap:18px}#vote .head .q{font-size:40px}#vote .head .who{color:#f2c14e}#vote .head .how{margin-left:auto;font-size:24px;color:#cfd5e2;font-weight:700}
+  #vote .timer{height:10px;border-radius:9px;background:#222838;margin:12px 0 16px;overflow:hidden}#vote .timer i{display:block;height:100%;background:linear-gradient(90deg,#f2c14e,#ff7a45);transition:width .25s linear}
+  #vote .opts{display:grid;gap:16px}
+  .opt{--tc:#888;position:relative;border:3px solid var(--tc);border-radius:16px;padding:12px 16px 14px 74px;background:linear-gradient(155deg,color-mix(in srgb,var(--tc) 28%,#0b0d12),#0b0d12 70%);min-height:110px;overflow:hidden}
+  .opt .num{position:absolute;left:12px;top:12px;width:50px;height:50px;border-radius:12px;display:grid;place-items:center;background:#f2c14e;color:#16110a;font-size:28px}
+  .opt .tier{font-size:16px;font-weight:900;color:var(--tc);letter-spacing:2px}.opt .n{font-size:30px;line-height:1.15;margin:2px 0 4px}
+  .opt .e{font-size:18px;color:#dfe3ee;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .opt .bar{position:absolute;left:0;bottom:0;height:8px;background:var(--tc);transition:width .3s}.opt .cnt{position:absolute;right:14px;top:10px;font-size:30px}
+  .opt.lead{box-shadow:0 0 0 3px #fff inset,0 0 30px var(--tc)}
+  /* 캐릭터 투표 (밴 · 운명 지정 후보) */
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:10px;background:#161a24;border:2px solid #2a3040;font-size:21px;font-weight:700}
+  .chip .k{min-width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:#f2c14e;color:#16110a;font-size:18px}
+  .chip .v{color:#f2c14e;font-weight:900}.chip.top{border-color:#f2c14e;box-shadow:0 0 14px rgba(242,193,78,.45)}
+  #vote .foot{margin-top:12px;font-size:22px;color:#cfd5e2;text-align:center}
+  #toastbar{position:absolute;left:50%;top:168px;transform:translate(-50%,-20px);opacity:0;transition:.4s;padding:16px 34px;border-radius:16px;background:rgba(8,9,14,.92);border:2px solid #2a3040;font-size:32px;white-space:nowrap}
+  #toastbar.on{opacity:1;transform:translate(-50%,0)}#toastbar b{color:#f2c14e}
+  #other{position:absolute;left:36px;top:184px;padding:10px 18px;border-radius:12px;background:rgba(8,9,14,.8);border:1px solid #2a3040;font-size:20px;color:#cfd5e2;transition:opacity .4s}
+  #champ{position:absolute;left:50%;top:380px;transform:translate(-50%,0);text-align:center;transition:opacity .5s}#champ .s{font-size:44px;color:#f2c14e}#champ .n{font-size:140px;text-shadow:0 8px 30px #000}#champ .sc{font-size:48px}
+</style></head>
+<body>
+<iframe id="vs" allowtransparency="true"></iframe>
+<div id="score" class="bh" style="opacity:0"></div>
+<div id="cheer" style="opacity:0"></div>
+<div id="other" style="opacity:0"></div>
+<div id="vote"></div>
+<div id="champ" class="bh" style="opacity:0"></div>
+<div id="toastbar"></div>
+<script>
+const Q = new URLSearchParams(location.search), K = Q.get('k');
+// 투표 상자 위치: ?vote=bottom 이면 예전처럼 아래, ?votey=540 처럼 세로 위치(px), ?votew=1400 처럼 너비(px)
+if (Q.get('vote') === 'bottom') document.body.classList.add('vote-bottom');
+if (+Q.get('votey')) document.body.style.setProperty('--votey', +Q.get('votey') + 'px');
+if (+Q.get('votew')) document.body.style.setProperty('--votew', +Q.get('votew') + 'px');
+if (Q.get('vs') !== '0') $('#vs').src = '/overlay-vs.html' + (K ? '?k=' + encodeURIComponent(K) : '') + (Q.get('sound') === '0' ? (K ? '&' : '?') + 'sound=0' : '');
+else $('#vs').remove();
+const KIND = { initialPick: '증강', afterWin: '승리 후 선택', loser: '패배 후 선택', adopt: '너 입양', ban: '🚫 캐릭터 밴', arrow: '🪙 운명의 화살 동전 면', fateSubmit: '🎯 운명 지정 후보', fatePick: '🎯 운명 지정 캐릭터', stand: '스탠드 술사 (대신 플레이할 시청자)' };
+let V = null, lastVoteId = null, lastResultT = 0, toastT = null, noticeInit = false;
+function toast(html, ms = 4500) { const t = $('#toastbar'); t.innerHTML = html; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
+function optHTML(o, max, counts, total) {
+  const c = o.card, tc = c ? c.color : '#f2c14e', lead = counts && max > 0 && o.votes === max;
+  return `<div class="opt ${lead ? 'lead' : ''}" style="--tc:${tc}"><div class="num bh">${o.n}</div>${counts ? `<div class="cnt bh">${o.votes}</div>` : ''}
+    <div class="tier">${c ? esc(c.tierName) : ''}</div><div class="n bh">${esc(o.label)}${c && o.label !== c.name ? ` · ${esc(c.name)}` : ''}</div>
+    <div class="e">${c ? esc(c.effect) : o.k === 'redraft' ? '새 카드 후보에서 다시 고릅니다' : ''}</div>
+    ${counts ? `<div class="bar" style="width:${total ? o.votes / total * 100 : 0}%"></div>` : ''}</div>`;
+}
+function renderVote() {
+  const v = V.vote, el = $('#vote');
+  if (!v) { el.classList.remove('on'); return; }
+  if (v.id !== lastVoteId) { lastVoteId = v.id; SFX.play('pop'); }
+  const counts = v.options.length && v.options[0].votes !== null;
+  const max = counts ? Math.max(0, ...v.options.map(o => o.votes)) : 0;
+  const many = v.options.length > 6;   // 캐릭터 목록 투표
+  const q = v.kind === 'fateSubmit' ? `🗳 상대가 쓸 캐릭터 후보 <span class="who">${v.n}개</span>를 정해요!` : v.kind === 'ban' ? `🗳 밴할 캐릭터 <span class="who">${v.n}개</span> — 시청자 투표!` : `🗳 <span class="who">${esc(v.who)}</span>의 ${KIND[v.kind]} — 시청자 투표!`;
+  const how = many ? `채팅에 <b style="color:#f2c14e">번호</b> 또는 <b style="color:#f2c14e">캐릭터 이름</b>` : `채팅에 <b style="color:#f2c14e">${v.options.map(o => o.n).join(' / ')}</b> 입력`;
+  let body;
+  if (many) {
+    const ranked = v.options.slice().sort((a, b) => (b.votes || 0) - (a.votes || 0)).filter(o => o.votes).slice(0, v.n).map(o => o.k);
+    body = `<div class="chips">${v.options.map(o => `<div class="chip ${ranked.includes(o.k) ? 'top' : ''}"><span class="k bh">${o.n}</span>${esc(o.label)}${counts && o.votes ? ` <span class="v">${o.votes}</span>` : ''}</div>`).join('')}</div>`;
+  } else body = `<div class="opts" style="grid-template-columns:repeat(${v.options.length},1fr)">${v.options.map(o => optHTML(o, max, counts, v.total)).join('')}</div>`;
+  el.innerHTML = `<div class="head"><div class="q bh">${q}</div><div class="how">${how} · <span id="secs"></span></div></div><div class="timer"><i id="tbar"></i></div>${body}
+    <div class="foot">지금까지 ${v.total}명 투표 · 마지막에 입력한 것으로 집계${v.n > 1 ? ` · 표가 많은 ${v.n}개로 결정 (모자라면 랜덤)` : ' · 동점이면 추첨'}${v.kind === 'fateSubmit' ? ' · 상대 스트리머에겐 제출 전까지 안 보여요' : ''}</div>`;
+  el.classList.add('on'); tickTimer();
+}
+function tickTimer() {
+  const v = V && V.vote; if (!v) return;
+  const left = Math.max(0, v.endsAt - Date.now()), all = v.endsAt - v.startedAt;
+  const s = $('#secs'), b = $('#tbar');
+  if (s) s.textContent = `${Math.ceil(left / 1000)}초`;
+  if (b) b.style.width = `${Math.max(0, Math.min(100, left / all * 100))}%`;
+}
+setInterval(tickTimer, 250);
+function cheerHTML(c) {
+  const row = s => { const g = c[s], full = g.tokens > 0; return `<div class="cg ${s} ${s === V.side ? 'me' : ''} ${full ? 'full' : ''}"><div class="nm"><span>${esc(V.names[s])}</span><span class="tk">${g.tokens ? '🔄 응원 리롤 ×' + g.tokens : `${g.pts} / ${g.max}`}</span></div><div class="bar"><i style="width:${Math.min(100, g.pts / g.max * 100)}%"></i></div></div>`; };
+  const f = c.feed[0];
+  const L = V.sideSwap ? 'b' : 'a', R = V.sideSwap ? 'a' : 'b';   // 게임 중 띠와 같은 좌우
+  return `<div class="igscore">${esc(V.names[L])} <span style="color:${L === 'a' ? '#ff8a98' : '#8fb1ff'}">${V.score[L]}</span> : <span style="color:${R === 'a' ? '#ff8a98' : '#8fb1ff'}">${V.score[R]}</span> ${esc(V.names[R])}</div><h4 class="bh">📣 응원 게이지</h4><div class="hint">채팅에 !응원 · 후원 ${c.wonPerPoint.toLocaleString()}원 = 1점 → 가득 차면 응원 리롤</div>${row(V.side)}${row(V.side === 'a' ? 'b' : 'a')}
+    <div id="feed">${f && Date.now() - f.t < 8000 ? `${f.side === V.side ? '🔥' : '·'} ${esc(f.name)} ${f.how} +${f.pts}` : ''}</div>`;
+}
+function render(j) {
+  if (!K && j.active && j.active !== 'duel') { location.replace('/overlay.html' + location.search); return; }   // 주최 쪽: 다른 모드로 바뀌면 원래 오버레이로
+  V = j; SFX.configure(j.overlay);
+  const me = j.side, op = me === 'a' ? 'b' : 'a';
+  $('#score').innerHTML = `<div class="t">${esc(j.title)}</div><div class="s"><span>${esc(j.names.a)}</span><b>${j.score.a}</b><span>:</span><i>${j.score.b}</i><span>${esc(j.names.b)}</span></div><div class="goal">${j.target ? `${j.target}선승` : '자유 대전'} · 우리 쪽 결정: ${esc(j.ctl)}</div>`;
+  $('#score').style.opacity = j.ingame ? 0 : 1;   // 게임 중엔 체력바를 가리지 않게 숨김
+  $('#cheer').style.opacity = j.cheer.on && j.phase !== 'over' ? 1 : 0;
+  $('#cheer').classList.toggle('compact', !j.ingame && !!(j.match && ['revealed', 'done', 'preparing'].includes(j.match.status)));
+  $('#cheer').classList.toggle('ig', !!j.ingame);
+  if (j.cheer.on) $('#cheer').innerHTML = cheerHTML(j.cheer);
+  $('#other').style.opacity = j.otherVote && !j.vote ? 1 : 0;
+  if (j.otherVote) $('#other').innerHTML = `⏳ ${esc(j.otherVote.who)} 쪽: ${esc(j.otherVote.kindKo)} 투표 중...`;
+  $('#champ').style.opacity = j.phase === 'over' && j.champion ? 1 : 0;
+  if (j.champion) $('#champ').innerHTML = `<div class="s">🏆 스트리머 대전 우승</div><div class="n">${esc(j.champion)}</div><div class="sc">${esc(j.names.a)} ${j.score.a} : ${j.score.b} ${esc(j.names.b)}</div>`;
+  renderVote(); notices(j);
+}
+function notices(j) {
+  if (!noticeInit) { noticeInit = true; lastResultT = j.lastVote ? j.lastVote.t : 1; }
+  if (j.lastVote && j.lastVote.t > lastResultT) {
+    toast(`✅ <b>${esc(j.lastVote.who || '')}</b> → ${esc(j.lastVote.label)}${j.lastVote.how ? ` <span style="color:#9aa3b2;font-size:24px">(${esc(j.lastVote.how)})</span>` : ''}`); SFX.play('shine');
+    lastResultT = j.lastVote.t;
+  } else if (!j.vote && j.waitDirect.length) toast(`🤫 <b>${esc(j.names[j.side])}</b> ${esc(j.waitDirect[0].kindKo)} 고르는 중...`, 600000);
+  else if (!j.vote && !j.waitDirect.length && $('#toastbar').textContent.includes('고르는 중')) $('#toastbar').classList.remove('on');
+}
+poll(K ? '/api/duel/overlay?k=' + encodeURIComponent(K) : '/api/duel/overlay?side=a', render, () => {});
+</script></body></html>

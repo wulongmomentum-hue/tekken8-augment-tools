@@ -1,0 +1,24 @@
+# 실행 중 생기는 파일
+stream.json
+stream-config.json
+tour.json
+duel.json
+sessions.json
+cloudflared.exe
+node_modules/
+unused/
+
+
+# 점수판 스킨 그림 (YMSB 제작자의 것 — 저장소에 올리지 않음, public/skins/ymsb02/README.md 참고)
+public/skins/ymsb02/*.png
+
+# 환경 변수 / 비밀 정보
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials.json
+service_account*.json
+secrets.*

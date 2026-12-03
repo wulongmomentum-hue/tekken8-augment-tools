@@ -1,0 +1,77 @@
+// 공개 후 입력 화면 조각 — 봉인술·대봉인술 기술명, 거울 캐릭터, 금태양(무효/빼앗기), 스핑크스(문제 내기 · O/X 답하기), 해제
+// 조작 화면(스트리머·운영자)과 선수/시청자 링크 화면이 같이 씁니다.
+//   AsksUI.html(asks, { onBehalf })  → 입력 칸 HTML
+//   AsksUI.bind(submit)              → 버튼 처리: submit(askId, value) 은 Promise 를 돌려줌
+// 화면이 자주 다시 그려져도 쓰던 글자와 커서가 지워지지 않게 따로 보관합니다.
+const AsksUI = (() => {
+  const E = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const drafts = {};
+  let focusKey = null, selS = 0, selE = 0, submit = null;
+  const val = k => E(drafts[k] || '');
+  function one(a, { onBehalf } = {}) {
+    const who = onBehalf ? `<span class="ask-who">${E(a.who)}</span> ` : '';
+    const head = `<div class="ask-h">✍ ${who}${E(a.title)}</div>`;
+    const k = f => `${a.id}:${f}`;
+    let body = '';
+    if (a.kind === 'seal') {
+      body = `<div class="ask-sub">상대가 이번 대진에서 쓸 수 없는 기술 ${a.n}개를 기술명으로 적어 주세요. 바로 공개돼요.</div>` +
+        Array.from({ length: a.n }, (_, i) => `<input class="ask-in" data-draft="${k('m' + i)}" maxlength="40" placeholder="기술명 ${a.n > 1 ? i + 1 : ''} (예: 나락 떨구기, 초풍)" value="${val(k('m' + i))}">`).join('') +
+        `<button class="go primary ask-go" data-ask-go="${a.id}" data-kind="seal" data-n="${a.n}">봉인 공개</button>`;
+    } else if (a.kind === 'mirror') {
+      body = `<div class="ask-sub">이번에 쓸 내 캐릭터를 골라 주세요. 상대는 이 캐릭터로 미러전을 해야 해요.</div>
+        <select class="ask-in" data-draft="${k('c')}"><option value="">— 캐릭터 고르기 —</option>${(a.chars || []).map(c => `<option value="${E(c.id)}" ${drafts[k('c')] === c.id ? 'selected' : ''}>${E(c.ko)}</option>`).join('')}</select>
+        <button class="go primary ask-go" data-ask-go="${a.id}" data-kind="mirror">확정</button>`;
+    } else if (a.kind === 'sphinxQ') {
+      const ans = drafts[k('a')] || '';
+      body = `<div class="ask-sub">철권에 관한 O/X 문제를 내 주세요. 상대가 틀리면 상대 증강이 제거돼요. (정답은 상대에게 안 보여요)</div>
+        <textarea class="ask-in" data-draft="${k('q')}" maxlength="200" rows="2" placeholder="예: 카즈야는 미시마 헤이하치의 아들이다">${val(k('q'))}</textarea>
+        <div class="ask-row"><span class="ask-sub">정답</span><button class="ask-ox ${ans === 'O' ? 'on' : ''}" data-ask-ox="${a.id}" data-v="O">O</button><button class="ask-ox ${ans === 'X' ? 'on' : ''}" data-ask-ox="${a.id}" data-v="X">X</button>
+        <button class="go primary ask-go" data-ask-go="${a.id}" data-kind="sphinxQ">문제 내기</button></div>`;
+    } else {
+      // 고르기: 금태양 · 해제 · 스핑크스 답
+      const q = a.kind === 'sphinxA' ? `<div class="ask-q">Q. ${E(a.question)}</div>` : '';
+      const sub = a.kind === 'release' ? '<div class="ask-sub">지금 내게 걸린 제약 중 하나를 풀 수 있어요.</div>' : a.kind === 'sphinxA' ? '<div class="ask-sub">틀리면 내 증강이 제거돼요!</div>' : '';
+      body = q + sub + `<div class="ask-row">${(a.options || []).map(o => `<button class="go primary ask-opt" data-ask-pick="${a.id}" data-v="${E(o.k)}">${E(o.label)}</button>`).join('')}</div>`;
+    }
+    return `<div class="ask">${head}${body}</div>`;
+  }
+  const css = `.ask{border:2px solid #f2c14e;border-radius:14px;padding:12px 14px;margin:10px 0;background:rgba(242,193,78,.06)}
+    .ask-h{font-weight:900;font-size:17px;color:#f2c14e;margin-bottom:4px}.ask-who{color:#fff}.ask-sub{font-size:13px;color:#9aa3b2;margin:2px 0 6px}
+    .ask-q{font-size:18px;font-weight:900;margin:6px 0}.ask-in{display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:9px 11px;border-radius:10px;border:1px solid #2a3040;background:#0b0d12;color:#e8ebf2;font-size:16px;font-family:inherit}
+    .ask-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}.ask-ox{min-width:58px;min-height:44px;font-size:22px;font-weight:900;border-radius:10px;border:2px solid #2a3040;background:#161a24;color:#9aa3b2;cursor:pointer}
+    .ask-ox.on{border-color:#f2c14e;color:#f2c14e}.ask-go{margin-top:4px}.ask-opt{min-height:44px}`;
+  const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  function html(asks, opts) { return (asks || []).map(a => one(a, opts)).join(''); }
+  // 글자 · 커서 보관
+  document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.draft; if (k) { drafts[k] = e.target.value; focusKey = k; try { selS = e.target.selectionStart; selE = e.target.selectionEnd; } catch {} } });
+  document.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.draft; if (k) drafts[k] = e.target.value; });
+  document.addEventListener('focusin', e => { const k = e.target.dataset && e.target.dataset.draft; focusKey = k || null; });
+  // 다른 곳을 눌러 빠져나간 거면 놓아 줌 (화면이 다시 그려져서 사라진 거면 계속 붙잡음)
+  document.addEventListener('focusout', e => { const t = e.target; if (!(t.dataset && t.dataset.draft)) return; setTimeout(() => { if (t.isConnected && document.activeElement !== t && focusKey === t.dataset.draft) focusKey = null; }, 0); });
+  document.addEventListener('keyup', e => { const k = e.target.dataset && e.target.dataset.draft; if (k) { try { selS = e.target.selectionStart; selE = e.target.selectionEnd; } catch {} } });
+  new MutationObserver(() => {
+    if (!focusKey) return; const a = document.activeElement;
+    if (a && a.dataset && a.dataset.draft === focusKey) return;
+    const el = document.querySelector(`[data-draft="${CSS.escape(focusKey)}"]`);
+    if (el) { el.focus(); try { el.setSelectionRange(selS, selE); } catch {} }
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('click', e => {
+    const ox = e.target.closest('[data-ask-ox]'); if (ox) { e.preventDefault(); drafts[`${ox.dataset.askOx}:a`] = ox.dataset.v; ox.parentElement.querySelectorAll('.ask-ox').forEach(b => b.classList.toggle('on', b === ox)); return; }
+    const pk = e.target.closest('[data-ask-pick]');
+    const go = e.target.closest('[data-ask-go]');
+    if (!pk && !go) return;
+    e.preventDefault(); if (!submit) return;
+    let id, value;
+    if (pk) { id = pk.dataset.askPick; value = pk.dataset.v; if (!confirm(`"${pk.textContent.trim()}"(으)로 정할까요?`)) return; }
+    else {
+      id = go.dataset.askGo; const kind = go.dataset.kind, k = f => drafts[`${id}:${f}`] || '';
+      if (kind === 'seal') value = Array.from({ length: Number(go.dataset.n) }, (_, i) => k('m' + i).trim());
+      if (kind === 'mirror') value = k('c');
+      if (kind === 'sphinxQ') value = { q: k('q').trim(), a: k('a') };
+    }
+    const btns = document.querySelectorAll(`[data-ask-pick="${id}"],[data-ask-go="${id}"]`); btns.forEach(b => b.disabled = true);
+    Promise.resolve(submit(id, value)).then(() => { focusKey = null; Object.keys(drafts).forEach(x => { if (x.startsWith(id + ':')) delete drafts[x]; }); })
+      .catch(err => { btns.forEach(b => b.disabled = false); (window.toast ? toast(err.message, true) : alert(err.message)); });
+  });
+  return { html, bind: fn => { submit = fn; } };
+})();

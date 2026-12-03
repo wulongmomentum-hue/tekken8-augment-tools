@@ -1,0 +1,460 @@
+// 철권8 증강 능력 대전 — 증강 배정·전달·방송 오버레이 서버 (의존성 없음, Node 22+)
+// 실행: start.bat (이 PC 전용) / start-online.bat (선수 개인 화면을 인터넷에 공개)
+// 운영자 대시보드  http://localhost:3200/admin.html
+// OBS 오버레이     http://localhost:3200/overlay.html  (브라우저 소스, 1920x1080)
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+
+const ROOT = __dirname;
+loadEnv(path.join(ROOT, '.env'));   // .env → process.env (봇 토큰 등 비밀 정보)
+
+const { fetchTonamel } = require('./tonamel');
+const { createBot } = require('./discord-bot');
+const { createEngine, defaultState, normName } = require('./engine');
+
+const PORT = Number(process.env.PORT) || 3200;          // 밴픽(3000/3100)과 동시에 실행 가능
+const ONLINE = process.env.AR_ONLINE === '1';
+const PUBLIC = path.join(ROOT, 'public');
+const STATE_FILE = path.join(ROOT, 'state.json');
+const DECK_FILE = path.join(ROOT, 'data', 'augments.json');
+const CHAR_FILE = path.join(ROOT, 'config', 'characters.json');
+
+function loadEnv(file) {
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (!m || line.trim().startsWith('#')) continue;
+      const v = m[2].replace(/^(['"])(.*)\1$/, '$2');
+      if (process.env[m[1]] === undefined) process.env[m[1]] = v;
+    }
+  } catch {}
+}
+
+// ---------------- 상태 ----------------
+const deck = JSON.parse(fs.readFileSync(DECK_FILE, 'utf8'));
+const chars = () => JSON.parse(fs.readFileSync(CHAR_FILE, 'utf8'));
+let S;
+try { S = Object.assign(defaultState(), JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'))); } catch { S = defaultState(); }
+S.settings = { ...defaultState().settings, ...S.settings };
+if (!S.discordTrash) S.discordTrash = [];
+const E = createEngine({ deck, chars, state: S });
+let saveT;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => fs.writeFile(STATE_FILE, JSON.stringify(S, null, 2), () => {}), 200); }
+
+// ---------------- 변경 알림 (롱폴링) ----------------
+const waiters = { admin: new Set(), overlay: new Set(), player: new Set() };
+function touch() {
+  autoReveal();
+  S.rev++; for (const set of Object.values(waiters)) for (const w of [...set]) w();
+  save(); if (bot) bot.kick();
+}
+function touchAdmin() { S.rev++; for (const w of [...waiters.admin]) w(); }
+function waitFor(set, req, ready, respond) {
+  if (ready()) return respond();
+  let done = false;
+  const fire = () => { if (done) return; done = true; set.delete(fire); clearTimeout(t); respond(); };
+  const t = setTimeout(fire, 25000); set.add(fire);
+  req.on('close', () => { done = true; set.delete(fire); clearTimeout(t); });
+}
+// 선택이 끝난 대진은 자동 공개 (설정)
+function autoReveal() {
+  if (!S.settings.autoReveal) return;
+  for (const id of S.matchOrder) { const m = S.matches[id]; if (m && E.canReveal(m)) { try { E.reveal(m.id); } catch (e) { console.log('  ✖ 자동 공개 실패:', e.message); } } }
+}
+
+// ---------------- 보기 ----------------
+const P = id => S.players[id];
+function pendingView(p) {
+  if (!p.pending) return null;
+  const pd = p.pending;
+  if (pd.type === 'afterWin') return { type: 'afterWin', options: pd.options, loot: E.cardView(pd.loot), current: E.cardView(p.card), newCard: E.cardView(pd.newCard), from: P(pd.from) ? P(pd.from).name : '' };
+  if (pd.type === 'initialPick') return { type: 'initialPick', options: pd.options.map(E.cardView) };
+  if (pd.type === 'adopt') return { type: 'adopt', options: pd.options.map(E.cardView) };
+  return null;
+}
+function playerRow(p) {
+  const m = E.activeMatchOf(p.id);
+  return { id: p.id, name: p.name, status: p.status, card: E.cardView(p.card), pending: p.pending ? p.pending.type : null,
+    match: m ? { id: m.id, round: m.round, status: m.status, vs: P(m.p1 === p.id ? m.p2 : m.p1).name } : null,
+    discord: discordState(p), link: publicBase() ? `${publicBase()}/player.html?p=${p.id}&key=${p.key}` : null, localLink: `/player.html?p=${p.id}&key=${p.key}`,
+    cardLog: p.cardLog.slice(-8).map(x => ({ t: x.t, card: E.cardName(x.card), how: x.how })) };
+}
+function discordState(p) {
+  const id = idOf(p.name), d = p.discord || {};
+  if (!id) return { state: 'none', text: '명단 미연결' };
+  if (d.error) return { state: 'error', text: d.error };
+  if (d.channelId) { const n = p.outbox.filter(x => !x.sent).length; return { state: 'ok', text: n ? `전송 대기 ${n}` : '채널 연결됨' }; }
+  return { state: 'wait', text: '채널 생성 대기' };
+}
+function adminView() {
+  const counts = {}; deck.cards.forEach(c => { counts[c.tier] = (counts[c.tier] || 0) + 1; });
+  return {
+    rev: S.rev, tournament: S.tournament, tonamelUrl: S.tonamelUrl, autoSync: S.autoSync, settings: S.settings, lastSync, board: S.board || null,
+    tiers: deck.tiers, tierCounts: counts, cards: deck.cards.map(c => ({ id: c.id, name: c.name, tier: c.tier, limited: !!c.limited })),
+    players: S.order.map(P).filter(Boolean).map(playerRow),
+    matches: S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? E.pendingAsks(m.id) : [] })).reverse(),
+    discard: S.discard.map(E.cardView), removed: S.removed.map(E.cardView), featured: S.featured, overlay: S.overlay,
+    log: S.log.slice(-60).reverse().map(l => ({ t: l.t, text: l.text })),
+    discord: { ...bot.status(), config: bot.publicConfig(), roster: S.roster, unmatched: S.order.map(P).filter(p => p && !idOf(p.name)).map(p => p.name) },
+    mode: ONLINE ? 'online' : 'local', tunnel, base: publicBase(),
+  };
+}
+function overlayView() {
+  const m = S.featured && S.matches[S.featured];
+  const b = S.board && m && S.board.mid === m.id ? S.board : { p1: 0, p2: 0 };   // 경기 중 점수판: 운영자가 +/-로 맞추는 이번 대진 점수 (토나멜과 별개)
+  return { rev: S.rev, tournament: S.tournament, overlay: S.overlay, match: m ? E.matchView(m) : null, sideSwap: !!(S.overlay && S.overlay.sideSwap), board: m ? { title: S.tournament, p1: b.p1, p2: b.p2 } : null };
+}
+function playerView(p) {
+  const m = E.activeMatchOf(p.id) || S.matchOrder.map(id => S.matches[id]).filter(x => x && (x.p1 === p.id || x.p2 === p.id)).pop();
+  return { rev: S.rev, tournament: S.tournament, me: { id: p.id, name: p.name, status: p.status, card: E.cardView(p.card) },
+    pending: pendingView(p), match: m ? { ...E.matchView(m, p.id), mySide: m.p1 === p.id ? 'p1' : 'p2', myAsks: m.status === 'revealed' ? E.pendingAsks(m.id).filter(a => a.side === (m.p1 === p.id ? 'p1' : 'p2')) : [] } : null,
+    foresight: p.card === 'foresight' ? foresightFor(p) : null,
+    history: p.cardLog.slice(-10).reverse().map(x => ({ t: x.t, card: E.cardName(x.card), how: x.how })) };
+}
+function foresightFor(p) {
+  const m = E.activeMatchOf(p.id); if (!m || m.status !== 'waiting') return null;
+  const op = P(m.p1 === p.id ? m.p2 : m.p1); return { opponent: op.name, card: E.cardView(op.card) };
+}
+
+// ---------------- 운영자 동작 ----------------
+let ingameTimer = null;
+if (S.overlay && S.overlay.ingameUntil) {   // 서버를 다시 켰을 때 남은 자동 숨김 시간 복구
+  const left = S.overlay.ingameUntil - Date.now();
+  if (left <= 0) { S.overlay.ingame = false; S.overlay.ingameUntil = 0; }
+  else ingameTimer = setTimeout(() => { S.overlay.ingame = false; S.overlay.ingameUntil = 0; touch(); }, left);
+}
+const adminOps = {
+  setTournament({ name }) { S.tournament = String(name || '').slice(0, 80) || S.tournament; },
+  setSettings(p) {
+    const s = { ...S.settings };
+    if (p.probs) { const pr = {}; for (const t of Object.keys(deck.tiers)) pr[t] = Math.max(0, Number(p.probs[t]) || 0); if (!Object.values(pr).some(v => v > 0)) throw new Error('확률이 모두 0입니다.'); s.probs = pr; }
+    for (const k of ['eliminatedToDiscard', 'autoReveal', 'doubleElim']) if (p[k] !== undefined) s[k] = !!p[k];
+    if (p.initialChoices !== undefined) s.initialChoices = Math.max(1, Math.min(5, Math.round(Number(p.initialChoices) || 3)));
+    S.settings = s;
+  },
+  addPlayers({ text }) {
+    const names = String(text || '').split(/\r?\n|,/).map(x => x.trim()).filter(Boolean);
+    names.forEach(n => E.ensurePlayer(n)); return names.length;
+  },
+  removePlayer({ pid }) { E.removePlayer(pid); },
+  renamePlayer({ pid, name }) { const p = P(pid); if (!p) throw new Error('선수 없음'); const n = String(name || '').trim(); if (!n) throw new Error('이름을 입력하세요.'); if (E.playerByName(n) && E.playerByName(n).id !== pid) throw new Error('같은 이름의 선수가 있습니다.'); E.log(`이름 변경: ${p.name} → ${n}`, pid); p.name = n; },
+  setStatus({ pid, status }) { const p = P(pid); if (!p) throw new Error('선수 없음'); if (!['active', 'eliminated'].includes(status)) throw new Error('상태 오류'); p.status = status; E.log(`${p.name}: ${status === 'active' ? '복귀' : '탈락 처리'}`, pid); },
+  assignAll() { const n = E.assignAll(); if (!n) throw new Error('새로 후보를 보낼 선수가 없습니다 (모두 카드가 있거나 고르는 중).'); return n; },
+  redraw({ pid, discardOld }) { E.redraw(pid, { discardOld: discardOld !== false, how: '운영자 새로 뽑기' }); },
+  assign({ pid, card, discardOld }) { E.assign(pid, card || null, { discardOld: !!discardOld }); },
+  rotateKey({ pid }) { const p = P(pid); if (!p) throw new Error('선수 없음'); p.key = E.rkey(); E.log(`${p.name}: 개인 링크 재발급`, pid); E.notify(pid, 'link', {}); },
+  resolve({ pid, choice }) { E.resolvePending(pid, choice); },
+  // 공개 후 입력 (봉인술 기술명 · 거울 캐릭터 · 금태양 · 스핑크스 · 해제) — 선수가 못 하면 운영자가 대신
+  ask({ mid, id, value }) { E.answerAsk(mid, id, value, '운영자 입력'); },
+  skipAsks({ mid }) { E.skipAsks(mid, '운영자: 공개 후 입력을 건너뜀'); },
+  pasteMatches({ text }) {
+    let n = 0; const errs = [];
+    for (const line of String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)) {
+      const m = line.match(/^(?:(.+?)[:|]\s*)?(.+?)\s+(?:vs\.?|VS|대)\s+(.+)$/);
+      if (!m) { errs.push(line); continue; }
+      try { E.createMatch({ round: (m[1] || '').trim(), p1: m[2].trim(), p2: m[3].trim() }); n++; } catch (e) { errs.push(`${line} (${e.message})`); }
+    }
+    if (errs.length && !n) throw new Error('읽지 못한 줄: ' + errs.join(' / '));
+    return { added: n, errors: errs };
+  },
+  deleteMatch({ mid }) { const m = S.matches[mid]; if (!m) return; if (m.status === 'done') throw new Error('결과가 입력된 대진은 삭제하지 않습니다 (기록 보존).'); delete S.matches[mid]; S.matchOrder = S.matchOrder.filter(x => x !== mid); if (S.featured === mid) S.featured = null; E.log(`대진 삭제: ${m.round}`); },
+  reveal({ mid, force }) { E.reveal(mid, { force: !!force }); },
+  winner({ mid, side }) { E.setWinner(mid, side); },
+  undoWinner({ mid }) { E.undoWinner(mid); },
+  gm({ mid, action, side, arg }) { E.gmAction(mid, action, side || null, arg); },
+  // 경기 중 점수판 점수 (+1/-1). 대진이 바뀌면 0:0부터
+  boardScore({ side, d }) { const m = S.featured && S.matches[S.featured]; if (!m) throw new Error('📺 방송 중인 대진이 없어요.'); if (!['p1', 'p2'].includes(side)) throw new Error('잘못된 요청'); if (!S.board || S.board.mid !== m.id) S.board = { mid: m.id, p1: 0, p2: 0 }; S.board[side] = Math.max(0, Math.min(99, S.board[side] + (Number(d) < 0 ? -1 : 1))); if (Number(d) > 0) E.rerollRandomChar(m.id, `점수 ${S.board.p1}:${S.board.p2}`); },   // 점수가 오르면(새 게임) 운명의 장난 다시 뽑기
+  boardReset() { const m = S.featured && S.matches[S.featured]; S.board = m ? { mid: m.id, p1: 0, p2: 0 } : null; },
+  sideSwap() { S.overlay = { ...S.overlay, sideSwap: !(S.overlay && S.overlay.sideSwap) }; },   // 경기 중 표시 좌우 바꾸기 (철권에서 왼쪽 선수가 2P일 때)
+  feature({ mid }) { if (mid && !S.matches[mid]) throw new Error('대진 없음'); S.featured = mid || null; },
+  setOverlay(p) {
+    const o = { ...S.overlay };
+    if (p.mode) { if (!['match', 'hidden'].includes(p.mode)) throw new Error('표시 모드 오류'); o.mode = p.mode; }
+    if (p.showEffect !== undefined) o.showEffect = !!p.showEffect;
+    if (p.sound !== undefined) o.sound = !!p.sound;
+    if (p.volume !== undefined) o.volume = Math.max(0, Math.min(1, Number(p.volume) || 0));
+    if (p.ingameAuto !== undefined) o.ingameAuto = Math.max(0, Math.min(600, Math.round(Number(p.ingameAuto) || 0)));
+    if (p.ingame !== undefined) {
+      o.ingame = !!p.ingame; clearTimeout(ingameTimer); o.ingameUntil = 0;
+      // 자동 숨김: 보이기를 누른 뒤 N초가 지나면 숨김 (0초 = 계속 표시)
+      const sec = p.ingame ? (p.seconds !== undefined ? Number(p.seconds) : o.ingameAuto) || 0 : 0;
+      if (sec > 0) { o.ingameUntil = Date.now() + sec * 1000; ingameTimer = setTimeout(() => { S.overlay.ingame = false; S.overlay.ingameUntil = 0; touch(); }, sec * 1000); }
+    }
+    if (p.anim) { if (!['gacha', 'clash', 'flip'].includes(p.anim)) throw new Error('연출 종류 오류'); o.anim = p.anim; }
+    if (p.replay) o.replayAt = Date.now();
+    S.overlay = o;
+  },
+  takeFromDiscard({ index }) { const i = Number(index); if (!(i >= 0 && i < S.discard.length)) throw new Error('카드 없음'); E.log(`버림 더미에서 제거: ${E.cardName(S.discard[i])}`); S.discard.splice(i, 1); },
+  setAutoSync({ on }) { S.autoSync = !!on; scheduleSync(); },
+  resetAll({ confirm }) {
+    if (confirm !== '초기화') throw new Error('확인 문구가 맞지 않습니다.');
+    for (const p of Object.values(S.players)) if (p.discord && p.discord.channelId) S.discordTrash.push(p.discord.channelId);
+    const keep = { tournament: S.tournament, tonamelUrl: S.tonamelUrl, settings: S.settings, roster: S.roster, discordTrash: S.discordTrash };
+    for (const k of Object.keys(S)) delete S[k];
+    Object.assign(S, defaultState(), keep); E.log('대회 초기화');
+  },
+};
+
+// ---------------- Tonamel 동기화 ----------------
+let lastSync = null, syncTimer = null, syncing = false;
+async function syncTonamel(url) {
+  if (syncing) throw new Error('이미 가져오는 중입니다.');
+  syncing = true;
+  try {
+    const u = String(url || S.tonamelUrl || '').trim(); if (!u) throw new Error('Tonamel 대회 주소를 입력하세요.');
+    let t;
+    try { t = await fetchTonamel(u); }
+    catch (e) { throw new Error(/fetch failed|ENOTFOUND|ECONN|ETIMEDOUT/i.test(String((e.cause && e.cause.code) || e.message)) ? 'Tonamel에 연결할 수 없습니다. 인터넷 연결을 확인하세요.' : e.message); }
+    S.tonamelUrl = u; S.settings.doubleElim = t.style === 'DOUBLE_ELIMINATION';
+    const res = { title: t.title, style: t.style, newPlayers: 0, newMatches: 0, results: 0, skipped: [] };
+    // 참가자: 대진표에 이름이 나온 모든 선수
+    for (const m of t.matches) for (const n of [m.p1, m.p2]) if (n && !E.playerByName(n)) { E.ensurePlayer(n); res.newPlayers++; }
+    const byTid = id => Object.values(S.matches).find(x => x.tonamelId === id);
+    // 결과 먼저 반영 (끝난 경기의 승자 → 승리 후 선택)
+    for (const m of t.matches.filter(x => x.winner)) {
+      const mine = byTid(m.id); if (!mine || mine.status === 'done') continue;
+      const side = normName(P(mine.p1).name) === normName(m[m.winner]) ? 'p1' : normName(P(mine.p2).name) === normName(m[m.winner]) ? 'p2' : null;
+      if (!side) continue;
+      try { E.setWinner(mine.id, side); res.results++; } catch (e) { res.skipped.push(`${m.roundName} 결과: ${e.message}`); }
+    }
+    // 새로 확정된 대진
+    for (const m of t.playable) {
+      if (byTid(m.id)) continue;
+      try { E.createMatch({ round: `${m.roundName} #${m.code}`, p1: m.p1, p2: m.p2, tonamelId: m.id, side: m.side }); res.newMatches++; }
+      catch (e) { res.skipped.push(`${m.roundName} ${m.p1} vs ${m.p2}: ${e.message}`); }
+    }
+    lastSync = { at: Date.now(), ...res, error: null };
+    if (res.newPlayers || res.newMatches || res.results) E.log(`Tonamel 동기화: 선수 +${res.newPlayers}, 대진 +${res.newMatches}, 결과 ${res.results}`);
+    touch();
+    return res;
+  } catch (e) { lastSync = { at: Date.now(), error: e.message }; touchAdmin(); throw e; }
+  finally { syncing = false; }
+}
+function scheduleSync() {
+  clearInterval(syncTimer); syncTimer = null;
+  if (S.autoSync) syncTimer = setInterval(() => { if (S.tonamelUrl) syncTonamel().catch(e => console.log('  ✖ Tonamel 자동 동기화 실패:', e.message)); }, 60000);
+}
+
+// ---------------- 선수 개인 화면 동작 ----------------
+const playerOps = {
+  choose(p, { choice }) { E.resolvePending(p.id, choice); },
+  ask(p, { id, value }) { const m = E.activeMatchOf(p.id); if (!m) throw new Error('진행 중인 대진이 없습니다.'); const side = m.p1 === p.id ? 'p1' : 'p2'; const a = E.pendingAsks(m.id).find(x => x.id === id); if (!a || a.side !== side) throw new Error('지금 입력할 차례가 아닙니다.'); E.answerAsk(m.id, id, value, '본인 입력'); },
+  dice(p) { const m = E.activeMatchOf(p.id); if (!m) throw new Error('진행 중인 대진이 없습니다.'); const side = m.p1 === p.id ? 'p1' : 'p2'; if (m.eff && m.eff[side] !== 'throw-immune') throw new Error('잡기 면역 카드가 있을 때만 굴릴 수 있습니다.'); E.gmAction(m.id, 'dice', side, 5); },
+};
+
+// ---------------- 보안 (밴픽 프로그램과 같은 방식) ----------------
+const LOOPBACK = ['127.0.0.1', '::1', '::ffff:127.0.0.1'];
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1'];
+const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'x-real-ip', 'cf-connecting-ip', 'cf-ray', 'cdn-loop', 'true-client-ip'];
+const viaProxy = req => PROXY_HEADERS.some(h => req.headers[h] !== undefined);
+const hostName = req => String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+const isAdmin = req => LOOPBACK.includes(req.socket.remoteAddress) && !viaProxy(req) && LOCAL_HOSTS.includes(hostName(req));
+const sameOrigin = req => { if (req.headers['x-ar'] !== '1') return false; const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
+const keyEq = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+function authPlayer(pid, key) { const p = S.players[String(pid || '')]; return p && keyEq(String(key || ''), p.key) ? p : null; }
+const clientIP = req => String(req.headers['cf-connecting-ip'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+const bad = new Map();
+const limited = req => { const b = bad.get(clientIP(req)); return b && b.until > Date.now() && b.n >= 30; };
+function fail(req) { const ip = clientIP(req), now = Date.now(); const b = bad.get(ip) && bad.get(ip).until > now ? bad.get(ip) : { n: 0, until: now + 600000 }; b.n++; bad.set(ip, b); }
+
+// ---------------- Cloudflare 터널 ----------------
+const tunnel = { status: ONLINE ? 'starting' : 'off', url: null, message: '' };
+let tunnelProc = null;
+function startTunnel() {
+  const cands = [path.join(ROOT, 'cloudflared.exe'), path.join(ROOT, 'cloudflared'),
+    path.join(ROOT, '..', 'Tekken_banpick', 'tekken8-banpick', 'cloudflared.exe'), path.join(ROOT, '..', 'Tekken_banpick', 'tekken8-banpick-rooms', 'cloudflared.exe'), 'cloudflared'];
+  const next = i => {
+    const b = cands[i];
+    if (!b) { tunnel.status = 'error'; tunnel.message = 'cloudflared 프로그램을 찾을 수 없습니다. README의 "온라인" 항목을 참고하세요.'; console.log('  ✖ ' + tunnel.message); touch(); return; }
+    if (b.includes(path.sep) && !fs.existsSync(b)) return next(i + 1);
+    const pr = spawn(b, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true });
+    let started = false;
+    pr.on('error', e => { if (!started && e.code === 'ENOENT') next(i + 1); else { tunnel.status = 'error'; tunnel.message = e.message; touch(); } });
+    const onData = d => { started = true; const m = String(d).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && tunnel.url !== m[0]) { tunnel.url = m[0]; tunnel.status = 'up'; console.log(`  ✔ 온라인 주소 발급: ${tunnel.url}`); touch(); } };
+    pr.stdout.on('data', onData); pr.stderr.on('data', onData);
+    pr.on('exit', code => { if (started) { tunnel.status = 'error'; tunnel.url = null; tunnel.message = `터널이 종료되었습니다 (코드 ${code}). 서버를 다시 실행하세요.`; touch(); } });
+    tunnelProc = pr;
+  };
+  next(0);
+}
+const stopTunnel = () => { try { tunnelProc && tunnelProc.kill(); } catch {} };
+process.on('exit', stopTunnel);
+['SIGINT', 'SIGTERM', 'SIGHUP'].forEach(s => process.on(s, () => { stopTunnel(); process.exit(0); }));
+const publicBase = () => tunnel.url || null;
+
+// ---------------- HTTP ----------------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+const json = (res, code, obj) => { if (res.writableEnded) return; res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+const readBody = req => new Promise((ok, no) => { let b = ''; req.on('data', c => { b += c; if (b.length > 2e6) req.destroy(); }); req.on('end', () => { try { ok(b ? JSON.parse(b) : {}); } catch { no(new Error('잘못된 요청')); } }); });
+const REMOTE_FILES = new Set(['/player.html', '/common.js', '/asks-ui.js', '/style.css', '/favicon.ico']);
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x'), Pn = url.pathname;
+  res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
+  const admin = isAdmin(req);
+  if (!admin) {
+    if (!(ONLINE && viaProxy(req))) { res.writeHead(403); return res.end('Forbidden'); }
+    if (!REMOTE_FILES.has(Pn) && !Pn.startsWith('/api/me/')) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('운영자 화면과 오버레이는 운영 PC에서만 열 수 있습니다.'); }
+  }
+  try {
+    // ----- 선수 개인 화면 -----
+    if (Pn === '/api/me/poll') {
+      if (limited(req)) return json(res, 429, { ok: false, error: '잠시 후 다시 시도하세요.' });
+      const p = authPlayer(url.searchParams.get('p'), url.searchParams.get('key'));
+      if (!p) { fail(req); return json(res, 403, { ok: false, error: '유효하지 않은 링크입니다. 디스코드 채널의 버튼으로 링크를 다시 받으세요.' }); }
+      const rev = Number(url.searchParams.get('rev'));
+      return waitFor(waiters.player, req, () => S.rev !== rev || !S.players[p.id], () => S.players[p.id] ? json(res, 200, playerView(p)) : json(res, 403, { ok: false, error: '선수 정보가 삭제되었습니다.' }));
+    }
+    if (Pn === '/api/me/action' && req.method === 'POST') {
+      if (limited(req)) return json(res, 429, { ok: false, error: '잠시 후 다시 시도하세요.' });
+      const { p: pid, key, op, ...arg } = await readBody(req);
+      const p = authPlayer(pid, key); if (!p) { fail(req); return json(res, 403, { ok: false, error: '유효하지 않은 링크입니다.' }); }
+      if (!playerOps[op]) return json(res, 400, { ok: false, error: '알 수 없는 동작' });
+      playerOps[op](p, arg); touch();
+      return json(res, 200, { ok: true });
+    }
+    // ----- OBS 오버레이 (운영 PC) -----
+    if (Pn === '/api/overlay/poll') { const rev = Number(url.searchParams.get('rev')); return waitFor(waiters.overlay, req, () => S.rev !== rev, () => json(res, 200, overlayView())); }
+    // ----- 운영자 -----
+    if (Pn.startsWith('/api/admin')) {
+      if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '운영 PC에서만 가능합니다.' });
+      if (Pn === '/api/admin/poll') { const rev = Number(url.searchParams.get('rev')); return waitFor(waiters.admin, req, () => S.rev !== rev, () => json(res, 200, adminView())); }
+      if (Pn === '/api/admin/tonamel' && req.method === 'POST') { const { url: u } = await readBody(req); const r = await syncTonamel(u); return json(res, 200, { ok: true, ...r }); }
+      if (Pn === '/api/admin/discord/config' && req.method === 'POST') { bot.setConfig(await readBody(req)); touchAdmin(); return json(res, 200, { ok: true }); }
+      if (Pn === '/api/admin/discord/recheck' && req.method === 'POST') { const problems = await bot.recheck(); Object.values(S.players).forEach(p => { if (p.discord) p.discord.error = null; }); touch(); return json(res, 200, { ok: true, problems }); }
+      if (Pn === '/api/admin/discord/roster' && req.method === 'POST') {
+        const { text, replace } = await readBody(req);
+        const rows = String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => { const i = l.includes('\t') ? l.lastIndexOf('\t') : l.lastIndexOf(','); return i < 0 ? null : { name: l.slice(0, i).trim().replace(/^"|"$/g, ''), value: l.slice(i + 1).trim().replace(/^"|"$/g, '') }; }).filter(x => x && x.name && !/^(엔트리|entry|이름|name)/i.test(x.name));
+        if (!rows.length) throw new Error('"엔트리 네임, 디스코드" 형식의 줄을 찾지 못했습니다.');
+        const list = replace ? [] : S.roster.slice(); let good = 0;
+        for (const row of rows) { const r = await bot.resolve(row.value); if (r.id) good++; const ent = { name: row.name, value: row.value, id: r.id, label: r.label || '', note: r.note || '' }; const at = list.findIndex(x => normName(x.name) === normName(row.name)); if (at >= 0) list[at] = ent; else list.push(ent); }
+        S.roster = list; touch(); return json(res, 200, { ok: true, total: rows.length, linked: good });
+      }
+      if (Pn === '/api/admin/action' && req.method === 'POST') {
+        const { type, ...p } = await readBody(req);
+        if (!adminOps[type]) throw new Error('알 수 없는 동작: ' + type);
+        const result = adminOps[type](p); touch();
+        return json(res, 200, { ok: true, result });
+      }
+      return json(res, 404, { ok: false });
+    }
+  } catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+
+  // ----- 정적 파일 -----
+  let p = decodeURIComponent(Pn); if (p === '/') p = '/admin.html';
+  const file = path.normalize(path.join(PUBLIC, p));
+  if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, buf) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(buf);
+  });
+});
+
+// ---------------- 디스코드 메시지 ----------------
+const idOf = name => { const k = normName(name); const e = S.roster.find(x => normName(x.name) === k && x.id); return e ? e.id : null; };
+const hex = c => parseInt(String(c || '#888888').replace('#', ''), 16);
+function cardEmbed(id, title) {
+  const c = E.cardView(id);
+  if (!c) return { title: title || '증강 없음', description: '현재 가진 증강이 없습니다.', color: 0x555555 };
+  return { title: `${title ? title + ' · ' : ''}[${c.tierName}] ${c.name}`, color: hex(c.color), description: `**효과** ${c.effect}\n**시점** ${c.timing}\n\n${c.memo ? '📝 ' + c.memo : ''}` };
+}
+const btn = (label, id, style = 1) => ({ type: 2, style, label, custom_id: id });
+function linkRow(p) { return { type: 1, components: [btn('🔗 내 증강 화면 열기', `ar:link:${p.id}`, 2)] }; }
+function renderWelcome(p, uid) {
+  return { content: `<@${uid}> ${S.tournament} 개인 증강 채널입니다. 이 채널은 **본인과 운영진만** 볼 수 있어요.\n증강은 대진 상대가 정해지는 순간 서로 공개되니, 그 전까지는 다른 사람에게 알려주지 마세요.`, allowed_mentions: { users: [uid] }, components: [linkRow(p)] };
+}
+function renderEvent(p, ev) {
+  const d = ev.data || {};
+  if (ev.type === 'card') return { embeds: [cardEmbed(d.card, d.how === '랜덤 배정' ? '🎴 증강 배정' : `🔄 ${d.how}`)] };
+  if (ev.type === 'foresight') return { embeds: [{ ...cardEmbed(d.card, `👁 간파 — 다음 상대 ${d.opponent}의 증강`), footer: { text: '상대보다 먼저 보고 있습니다. 상대에게 알리지 마세요.' } }] };
+  if (ev.type === 'reveal' || ev.type === 'matchUpdate') {
+    const m = S.matches[d.matchId]; if (!m) return null;
+    const v = E.matchView(m), me = m.p1 === p.id ? 'p1' : 'p2', op = me === 'p1' ? 'p2' : 'p1';
+    const head = ev.type === 'reveal' ? `⚔️ **대진 확정! 증강이 공개되었습니다** — ${m.round}\n**${v[me].name}** vs **${v[op].name}**` : `📣 ${d.note || '대진 정보가 바뀌었습니다'}`;
+    const extras = extrasText(m);
+    const comps = (m.eff && m.eff[me] === 'throw-immune') ? [{ type: 1, components: [btn('🎲 잡기 면역 라운드 굴리기 (1~5)', `ar:dice:${p.id}`)] }] : undefined;
+    return { content: head + (extras ? '\n' + extras : ''), embeds: ev.type === 'reveal' ? [cardEmbed(m.eff[me], '내 증강'), cardEmbed(m.eff[op], `상대 ${v[op].name}의 증강`)] : undefined, components: comps };
+  }
+  if (ev.type === 'initialPick') {
+    return { content: `🎴 **첫 증강을 골라 주세요!** 아래 ${d.options.length}장 중 하나를 고르면 그 카드가 대회 동안 내 증강이 됩니다. (한 번 고르면 되돌릴 수 없어요)`,
+      embeds: d.options.map((id, i) => cardEmbed(id, `후보 ${i + 1}`)), components: [{ type: 1, components: d.options.map((id, i) => btn(`${i + 1}. ${E.cardName(id)}`.slice(0, 78), `ar:pick:${p.id}:${id}`)) }] };
+  }
+  if (ev.type === 'afterWin') {
+    const comps = [];
+    if (d.options.includes('keep')) comps.push(btn('✋ 내 카드 유지', `ar:win:${p.id}:keep`, 3));
+    if (d.options.includes('loot')) comps.push(btn('🏴‍☠️ 상대 카드 약탈', `ar:win:${p.id}:loot`, 1));
+    comps.push(btn('🎁 새 카드 받기', `ar:win:${p.id}:new`, 2));
+    return { content: '🏆 **승리를 축하합니다!** 다음 대진이 공개되기 전에 하나를 골라 주세요. (한 번 고르면 되돌릴 수 없어요)',
+      embeds: [cardEmbed(p.card, '✋ 지금 내 카드'), ...(d.loot ? [cardEmbed(d.loot, '🏴‍☠️ 약탈할 수 있는 카드')] : []), ...(d.newCard ? [cardEmbed(d.newCard, '🎁 새로 받을 수 있는 카드')] : [])], components: [{ type: 1, components: comps }] };
+  }
+  if (ev.type === 'adopt') return { content: '🐶 **너 입양** — 버림 더미에서 나온 카드 중 하나를 골라 주세요. 고르면 그 증강이 됩니다.', embeds: d.options.map(id => cardEmbed(id)), components: [{ type: 1, components: d.options.map(id => btn(E.cardName(id).slice(0, 70), `ar:adopt:${p.id}:${id}`)) }] };
+  if (ev.type === 'ask') return { content: `✍ **공개 후 입력할 차례예요 — ${d.title}**\n아래 버튼으로 개인 화면을 열어 입력해 주세요. 입력이 끝나야 경기 결과를 넣을 수 있어요.`, components: [linkRow(p)] };
+  if (ev.type === 'adoptEmpty') return { content: '📭 **너 입양** — 버림 더미가 비어서 가져올 수 있는 증강이 없습니다. 이번 대진은 증강 없이 진행해요.' };
+  if (ev.type === 'eliminated') return { content: '수고하셨습니다! 이번 대회에서 탈락했습니다. 응원해 주셔서 감사합니다 🙏' };
+  if (ev.type === 'link') return { content: '🔑 개인 화면 링크가 재발급되었습니다. 아래 버튼으로 새 링크를 받으세요.', components: [linkRow(p)] };
+  return null;
+}
+function extrasText(m) {
+  const x = m.extras || {}, out = [];
+  for (const s of ['p1', 'p2']) if (x[`dice_${s}`]) out.push(`🎲 ${P(m[s]).name}의 ${E.cardName(x[`dice_${s}`].card)} → ${P(m[s === 'p1' ? 'p2' : 'p1']).name} **${x[`dice_${s}`].label}** 버튼 봉인`);
+  if (x.mirrorChar) out.push(`🪞 랜덤 미러전 캐릭터: **${x.mirrorChar.name}**`);
+  if (x.coin) out.push(`🪙 동전 결과: **${x.coin.result}**${x.coin.winner ? ` → ${P(m[x.coin.winner]).name} 대진 승리` : ''}`);
+  if (x.randomChar) out.push(`🎰 랜덤 캐릭터: **${x.randomChar.name}**`);
+  if (x.lastDice) out.push(`🎲 주사위(1~${x.lastDice.sides}): **${x.lastDice.value}**`);
+  return out.join('\n');
+}
+function renderAnnounce(a) {
+  const m = a.data && a.data.matchId && S.matches[a.data.matchId];
+  if (a.type === 'reveal' && m) { const v = E.matchView(m); return { content: `⚔️ **${m.round}** ${v.p1.name} vs ${v.p2.name} — 증강 공개!`, embeds: [cardEmbed(m.eff.p1, v.p1.name), cardEmbed(m.eff.p2, v.p2.name)] }; }
+  if (a.type === 'result' && m) { const v = E.matchView(m); return { content: `🏁 **${m.round}** ${v[m.winner].name} 승리!` }; }
+  return null;
+}
+function onButton(id, uid, isStaff) {
+  const [, action, pid, arg] = id.split(':');
+  const p = S.players[pid]; if (!p) return { content: '이 선수 정보는 더 이상 없습니다.' };
+  const mine = idOf(p.name) === uid;
+  if (!mine && !isStaff) return { content: '본인만 누를 수 있는 버튼입니다.' };
+  if (action === 'link') {
+    const base = publicBase();
+    if (!base) return { content: '⚠ 지금은 서버가 온라인 모드가 아니라 개인 화면을 열 수 없습니다. 이 채널의 메시지로 진행하면 됩니다.' };
+    return { content: `${mine ? '' : `(운영진) ${p.name} 님의 화면\n`}🔗 ${base}/player.html?p=${p.id}&key=${p.key}\n이 링크는 **본인 전용**입니다. 다른 사람에게 공유하지 마세요.` };
+  }
+  if (action === 'win') {
+    if (!mine) return { content: '선택은 선수 본인만 할 수 있습니다. 운영진은 대시보드에서 처리해 주세요.' };
+    if (!p.pending || p.pending.type !== 'afterWin') return { content: '이미 선택을 마쳤거나 선택할 것이 없습니다.' };
+    E.resolvePending(p.id, arg); touch();
+    return { content: `선택 완료: **${{ keep: '내 카드 유지', loot: '상대 카드 약탈', new: '새 카드 받기' }[arg]}** → 지금 내 카드는 **${E.cardName(p.card)}** 입니다.` };
+  }
+  if (action === 'pick') {
+    if (!mine) return { content: '선택은 선수 본인만 할 수 있습니다.' };
+    if (!p.pending || p.pending.type !== 'initialPick') return { content: '이미 첫 증강을 골랐습니다.' };
+    E.resolvePending(p.id, arg); touch();
+    return { content: `선택 완료: **${E.cardName(p.card)}** — 대진 상대가 정해지면 서로 공개됩니다.` };
+  }
+  if (action === 'adopt') {
+    if (!mine) return { content: '선택은 선수 본인만 할 수 있습니다.' };
+    if (!p.pending || p.pending.type !== 'adopt') return { content: '이미 선택을 마쳤습니다.' };
+    E.resolvePending(p.id, arg); touch();
+    return { content: `선택 완료: **${E.cardName(p.card)}**` };
+  }
+  if (action === 'dice') {
+    if (!mine) return { content: '본인만 굴릴 수 있습니다.' };
+    playerOps.dice(p); touch();
+    const m = E.activeMatchOf(p.id); return { content: `🎲 잡기 면역 라운드: **${m.extras.lastDice.value}라운드**` };
+  }
+  return { content: '알 수 없는 버튼입니다.' };
+}
+const bot = createBot({ root: ROOT, state: () => S, players: () => S.order.map(P).filter(Boolean), save, changed: touchAdmin, idOf, renderWelcome, renderEvent, renderAnnounce, onButton });
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`\n  철권8 증강 능력 대전 서버 실행 중  [${ONLINE ? '온라인 모드' : '이 PC 전용 모드'}]`);
+  console.log(`  ▸ 운영자 대시보드  http://localhost:${PORT}/admin.html`);
+  console.log(`  ▸ OBS 오버레이     http://localhost:${PORT}/overlay.html  (브라우저 소스 1920x1080)`);
+  bot.start(); scheduleSync();
+  if (ONLINE) { console.log('  ▸ 온라인 주소를 받는 중... (10초 정도)'); startTunnel(); }
+  else console.log('  ▸ 선수 개인 화면 링크가 필요하면 start-online.bat 으로 실행하세요 (디스코드 버튼만 쓸 거면 필요 없음)\n');
+});

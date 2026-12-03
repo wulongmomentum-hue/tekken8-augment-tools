@@ -1,0 +1,12 @@
+# 비밀 정보 (각 폴더에도 따로 있음)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials.json
+service_account*.json
+secrets.*
+node_modules/
+cloudflared.exe

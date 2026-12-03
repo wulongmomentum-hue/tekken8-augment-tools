@@ -1,0 +1,1 @@
+{ "name": "tekken8-augment", "version": "1.0.0", "private": true, "description": "철권8 증강 능력 대전 — 증강 배정·디스코드 전달·OBS 오버레이", "engines": { "node": ">=22" }, "scripts": { "start": "node server.js", "online": "AR_ONLINE=1 node server.js" } }

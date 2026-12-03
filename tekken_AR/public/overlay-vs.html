@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>증강 대진 공개 (배경 있음)</title>
+<script src="/common.js"></script><script src="/sfx.js"></script>
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font-family: "Pretendard", "Malgun Gothic", sans-serif; color: #fff; }
+  #root { position: absolute; inset: 0; visibility: hidden; }
+  #root.on { visibility: visible; }
+
+  /* ---------- 배경 ---------- */
+  #bg { position: absolute; inset: 0; overflow: hidden; background: #07080c; opacity: 0; transition: opacity .5s; }
+  .on #bg { opacity: 1; }
+  .half { position: absolute; top: -10%; bottom: -10%; width: 62%; transition: transform .7s cubic-bezier(.2,.9,.2,1); }
+  .half.l { left: -12%; background: radial-gradient(ellipse at 30% 55%, #7a1420 0%, #3a0a12 45%, #0d0508 80%); clip-path: polygon(0 0, 100% 0, 80% 100%, 0 100%); transform: translateX(-110%); }
+  .half.r { right: -12%; background: radial-gradient(ellipse at 70% 55%, #12317a 0%, #0a173a 45%, #05070d 80%); clip-path: polygon(20% 0, 100% 0, 100% 100%, 0 100%); transform: translateX(110%); }
+  .on .half { transform: none; }
+  .lines { position: absolute; inset: -50%; opacity: .16; background: repeating-linear-gradient(105deg, transparent 0 46px, rgba(255,255,255,.55) 46px 48px); animation: lines 1.2s linear infinite; }
+  @keyframes lines { to { transform: translateX(94px); } }
+  .seam { position: absolute; left: 50%; top: -10%; width: 10px; height: 120%; transform: translateX(-50%) rotate(12deg) scaleY(0); background: linear-gradient(#fff0, #ffe6a3 30%, #fff 50%, #ffe6a3 70%, #fff0); box-shadow: 0 0 40px 12px rgba(242,193,78,.55); transition: transform .45s .25s cubic-bezier(.7,0,.3,1); }
+  .on .seam { transform: translateX(-50%) rotate(12deg) scaleY(1); }
+  .spark { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #ffd27a; box-shadow: 0 0 8px #ffb84d; opacity: 0; animation: rise linear infinite; }
+  @keyframes rise { 0% { transform: translateY(0); opacity: 0; } 10% { opacity: .9; } 100% { transform: translateY(-1200px); opacity: 0; } }
+  .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.7)); }
+
+  /* ---------- 앞 레이어 ---------- */
+  #fg { position: absolute; inset: 0; }
+  .banner { position: absolute; top: 46px; left: 50%; transform: translate(-50%, -160%); text-align: center; transition: transform .6s .2s cubic-bezier(.2,.9,.2,1); }
+  .on .banner { transform: translate(-50%, 0); }
+  .banner .t { font-size: 24px; letter-spacing: 6px; color: #f2c14e; font-weight: 800; }
+  .banner .r { font-size: 46px; font-weight: 900; letter-spacing: 2px; text-shadow: 0 4px 18px #000; }
+  .side { position: absolute; top: 230px; width: 760px; transition: transform .7s cubic-bezier(.2,.9,.2,1), opacity .5s; opacity: 0; }
+  .side.p1 { left: 90px; transform: translateX(-140%); } .side.p2 { right: 90px; transform: translateX(140%); text-align: right; }
+  .on.names .side { transform: none; opacity: 1; }
+  .pname { height: 96px; display: flex; align-items: flex-end; font-size: 84px; font-weight: 900; line-height: 1; text-shadow: 0 6px 24px #000; white-space: nowrap; }
+  .p2 .pname { justify-content: flex-end; }
+  .pname.long { font-size: 64px; }
+  .ptag { font-size: 22px; letter-spacing: 6px; color: rgba(255,255,255,.6); font-weight: 700; margin: 10px 0 34px; }
+  .p1 .ptag { color: #ff8a95; } .p2 .ptag { color: #8fb4ff; }
+  .crown { color: #f2c14e; }
+  .vs { position: absolute; left: 50%; top: 470px; transform: translate(-50%, -50%) scale(3); opacity: 0; font-size: 190px; font-weight: 900; font-style: italic; color: #f2c14e; text-shadow: 0 0 30px rgba(242,193,78,.7), 0 8px 0 #7a5410; letter-spacing: -8px; }
+  .on.vsin .vs { animation: slam .45s cubic-bezier(.3,1.6,.5,1) forwards; }
+  @keyframes slam { to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
+  .shake { animation: shake .4s; } @keyframes shake { 20% { transform: translate(-14px, 8px); } 40% { transform: translate(12px, -10px); } 60% { transform: translate(-8px, 6px); } 80% { transform: translate(6px, -4px); } }
+  .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+  .flash.go { animation: flash .5s; } @keyframes flash { 0% { opacity: .85; } 100% { opacity: 0; } }
+
+  /* ---------- 카드 ---------- */
+  .slot { position: relative; width: 700px; height: 420px; perspective: 1600px; }
+  .p2 .slot { margin-left: auto; }
+  .cardx { position: absolute; inset: 0; border-radius: 22px; box-sizing: border-box; }
+  .back { background: repeating-linear-gradient(45deg, #171b26, #171b26 18px, #1e2333 18px, #1e2333 36px); border: 4px solid #3b4256; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; }
+  .back .q { font-size: 150px; font-weight: 900; color: #3b4256; line-height: 1; } .back .w { font-size: 26px; color: #6b7389; letter-spacing: 4px; font-weight: 700; }
+  .waiting .back { animation: breathe 1.8s ease-in-out infinite; } @keyframes breathe { 50% { box-shadow: 0 0 40px rgba(242,193,78,.35); border-color: #6b5a2a; } }
+  .front { --tc: #888; border: 5px solid var(--tc); background: linear-gradient(155deg, color-mix(in srgb, var(--tc) 40%, #0b0d12), rgba(11,13,18,.96) 62%); padding: 30px 36px; box-shadow: 0 0 60px color-mix(in srgb, var(--tc) 60%, transparent), inset 0 0 40px rgba(0,0,0,.5); opacity: 0; text-align: left; }
+  .front.none { --tc: #555; }
+  .front .tier { display: flex; justify-content: space-between; font-size: 28px; font-weight: 900; color: var(--tc); letter-spacing: 4px; }
+  .front .tier span { color: rgba(255,255,255,.55); font-size: 22px; letter-spacing: 1px; font-weight: 600; }
+  .front .name { font-size: 72px; font-weight: 900; line-height: 1.12; margin: 14px 0 18px; }
+  .front .name.long { font-size: 56px; } .front .name.xlong { font-size: 44px; }
+  .front .eff { font-size: 30px; line-height: 1.45; color: #eef0f6; }
+  .won .front { animation: glow 1.4s ease-in-out infinite alternate; } @keyframes glow { to { box-shadow: 0 0 110px var(--tc); } }
+  /* 공개 상태 */
+  .slot.shown .back { opacity: 0; } .slot.shown .front { opacity: 1; }
+  /* 연출 1: 등급 빛기둥 */
+  .pillar { position: absolute; left: 50%; bottom: 0; width: 220px; height: 1400px; transform: translateX(-50%) scaleY(0); transform-origin: bottom; background: linear-gradient(to top, var(--tc), color-mix(in srgb, var(--tc) 40%, transparent) 40%, transparent); filter: blur(8px); opacity: 0; pointer-events: none; }
+  .slot.a-gacha .back { animation: charge .9s ease-in forwards; }
+  @keyframes charge { 0% { transform: scale(1); } 60% { transform: scale(.94); box-shadow: 0 0 80px var(--tc); border-color: var(--tc); } 100% { transform: scale(1.05); opacity: 0; } }
+  .slot.a-gacha .pillar { animation: pillar 1.3s .6s ease-out forwards; }
+  @keyframes pillar { 0% { opacity: 0; transform: translateX(-50%) scaleY(0); } 30% { opacity: 1; transform: translateX(-50%) scaleY(1); } 100% { opacity: 0; transform: translateX(-50%) scaleY(1) scaleX(2.5); } }
+  .slot.a-gacha .front { animation: pop .6s .85s cubic-bezier(.3,1.5,.5,1) forwards; }
+  @keyframes pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+  .t-prism.slot.a-gacha .pillar { background: linear-gradient(to top, #ff5a5a, #f2c14e 20%, #4cd18a 40%, #4aa3ff 60%, #b57cff 80%, transparent); }
+  /* 연출 2: 충돌 */
+  .slot.a-clash .back { animation: fadeout .2s forwards; }
+  .p1 .slot.a-clash .front { animation: inL .55s cubic-bezier(.2,1.3,.4,1) forwards; } .p2 .slot.a-clash .front { animation: inR .55s cubic-bezier(.2,1.3,.4,1) forwards; }
+  @keyframes inL { from { opacity: 1; transform: translateX(-1200px) skewX(-12deg); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes inR { from { opacity: 1; transform: translateX(1200px) skewX(12deg); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+  @keyframes fadeout { to { opacity: 0; } }
+  /* 연출 3: 뒤집기 */
+  .slot.a-flip .back { animation: flipA .45s ease-in forwards; } .slot.a-flip .front { animation: flipB .45s .45s ease-out forwards; }
+  @keyframes flipA { to { transform: rotateY(90deg); opacity: 1; } } @keyframes flipB { from { transform: rotateY(-90deg); opacity: 1; } to { transform: none; opacity: 1; } }
+
+  /* 퇴장 */
+  .out .side.p1 { transform: translateX(-140%) !important; opacity: 0; } .out .side.p2 { transform: translateX(140%) !important; opacity: 0; }
+  .out .vs { animation: none !important; transform: translate(-50%, -50%) scale(.2); opacity: 0; transition: .35s; }
+  .out .banner { transform: translate(-50%, -160%); }
+  .out .half.l { transform: translateX(-110%); } .out .half.r { transform: translateX(110%); }
+  .out .seam { transform: translateX(-50%) rotate(12deg) scaleY(0); transition-delay: 0s; }
+  .out #bg { opacity: 0; transition-delay: .45s; }
+
+  .extras { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); display: flex; gap: 14px; }
+  .chip { background: rgba(8,10,14,.85); border: 2px solid #f2c14e; border-radius: 99px; padding: 10px 28px; font-size: 30px; font-weight: 800; white-space: nowrap; animation: pop .5s; }
+  #popup { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) scale(.3); opacity: 0; background: rgba(8,10,14,.95); border: 4px solid #f2c14e; border-radius: 26px; padding: 36px 70px; text-align: center; transition: .35s; z-index: 5; }
+  #popup.show { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  #popup .s { font-size: 34px; color: #f2c14e; font-weight: 700; } #popup .b { font-size: 100px; font-weight: 900; white-space: nowrap; }
+</style></head>
+<body>
+<div id="root">
+  <div id="bg"><div class="half l"><div class="lines"></div></div><div class="half r"><div class="lines"></div></div><div class="seam"></div><div id="sparks"></div><div class="vignette"></div></div>
+  <div id="fg">
+    <div class="banner"><div class="t" id="tour"></div><div class="r" id="round"></div></div>
+    <div class="side p1" id="p1"><div class="pname"></div><div class="ptag">PLAYER 1 · 증강</div><div class="slot"><div class="pillar"></div><div class="cardx back"><div class="q">?</div><div class="w">공개 대기</div></div><div class="cardx front"></div></div></div>
+    <div class="side p2" id="p2"><div class="pname"></div><div class="ptag">증강 · PLAYER 2</div><div class="slot"><div class="pillar"></div><div class="cardx back"><div class="q">?</div><div class="w">공개 대기</div></div><div class="cardx front"></div></div></div>
+    <div class="vs">VS</div>
+    <div class="extras" id="extras"></div>
+  </div>
+  <div class="flash" id="flash"></div>
+</div>
+<div id="popup"><div class="s" id="popS"></div><div class="b" id="popB"></div></div>
+<script src="/vs-fx.js"></script>
+<script>
+// 이 화면: 경기 시작 전 대진 공개용 (배경 있음). 연출 종류는 대시보드 ⑥에서 고릅니다.
+// 주소 뒤에 ?anim=gacha|clash|flip 을 붙이면 대시보드 설정 대신 그 연출로 고정됩니다.
+// ?bg=1 은 브라우저 창(화면 공유)용 어두운 바탕.
+const Q = new URLSearchParams(location.search);
+if (Q.get('bg') === '1') {
+  const de = document.documentElement; de.style.background = document.body.style.background = '#07080c'; de.style.overflow = 'hidden';
+  const fit = () => { const k = Math.min(innerWidth / 1920, innerHeight / 1080); document.body.style.transformOrigin = '0 0'; document.body.style.transform = `translate(${(innerWidth - 1920 * k) / 2}px, ${(innerHeight - 1080 * k) / 2}px) scale(${k})`; };
+  addEventListener('resize', fit); fit();
+}
+const root = $('#root');
+let cur = { id: null, open: false, visible: false, replay: 0 }, busy = Promise.resolve(), seen = {};
+const wait = ms => new Promise(r => setTimeout(r, ms));
+for (let i = 0; i < 40; i++) { const s = document.createElement('div'); s.className = 'spark'; s.style.left = Math.random() * 1920 + 'px'; s.style.top = 1080 + Math.random() * 200 + 'px'; s.style.animationDuration = 5 + Math.random() * 7 + 's'; s.style.animationDelay = -Math.random() * 10 + 's'; $('#sparks').appendChild(s); }
+function hit() { const f = $('#flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); root.classList.remove('shake'); void root.offsetWidth; root.classList.add('shake'); }
+function sizeName(n) { return n.length > 13 ? 'xlong' : n.length > 9 ? 'long' : ''; }
+let curCards = {};
+function fill(v) {
+  const m = v.match; curCards = { p1: m.p1.card, p2: m.p2.card };
+  $('#tour').textContent = v.tournament; $('#round').textContent = m.round || '대진';
+  for (const s of ['p1', 'p2']) {
+    const el = $('#' + s), c = m[s].card, slot = el.querySelector('.slot');
+    el.querySelector('.pname').innerHTML = esc(m[s].name) + (m.winner === s ? ' <span class="crown">🏆</span>' : '');
+    el.querySelector('.pname').className = 'pname' + (m[s].name.length > 8 ? ' long' : '');
+    const f = el.querySelector('.front');
+    f.className = 'cardx front' + (c ? '' : ' none'); f.style.setProperty('--tc', c ? c.color : '#555');
+    slot.style.setProperty('--tc', c ? c.color : '#555');
+    slot.classList.toggle('t-prism', !!c && c.tier === 'prism');
+    f.innerHTML = c ? `<div class="tier">${esc(c.tierName)}<span>${esc(c.timing)}</span></div><div class="name ${sizeName(c.name)}">${esc(c.name)}</div>${v.overlay.showEffect !== false ? `<div class="eff">${esc(c.effect)}</div>` : ''}` : `<div class="tier">증강 없음</div><div class="name">—</div>`;
+    el.classList.toggle('won', m.winner === s);
+  }
+}
+function resetCards(open) {
+  document.querySelectorAll('.slot').forEach(s => { s.className = 'slot' + (s.classList.contains('t-prism') ? ' t-prism' : '') + (open ? ' shown' : ' waiting'); });
+}
+async function revealCards(anim) {
+  const slots = [...document.querySelectorAll('.slot')];
+  slots.forEach(s => s.classList.remove('waiting', 'shown'));
+  const T = s => SFX.tierSound(curCards[s]);
+  if (anim === 'clash') { SFX.play('clashIn'); slots.forEach(s => s.classList.add('a-clash')); await wait(480); SFX.play('impact'); hit(); SFX.play(T('p1'), 0.15); SFX.play(T('p2'), 0.35); await wait(400); }
+  else if (anim === 'flip') { SFX.play('flip'); SFX.play(T('p1'), 0.45); slots[0].classList.add('a-flip'); await wait(450); SFX.play('flip'); SFX.play(T('p2'), 0.45); slots[1].classList.add('a-flip'); await wait(1000); }
+  else { SFX.play('charge'); SFX.play(T('p1'), 0.85); slots[0].classList.add('a-gacha'); await wait(700); SFX.play('charge'); SFX.play(T('p2'), 0.85); slots[1].classList.add('a-gacha'); await wait(900); SFX.play('hit'); hit(); await wait(800); }
+  slots.forEach(s => { s.className = 'slot shown' + (s.classList.contains('t-prism') ? ' t-prism' : ''); });
+}
+async function playIn(v) {
+  fill(v); resetCards(false);
+  root.className = ''; void root.offsetWidth;
+  root.classList.add('on'); SFX.play('whoosh'); SFX.play('shine', 0.3); await wait(500);
+  root.classList.add('names'); SFX.play('whoosh'); await wait(650);
+  root.classList.add('vsin'); await wait(380); SFX.play('slam'); hit(); await wait(500);
+  const open = v.match.status === 'revealed' || v.match.status === 'done';
+  if (open) { FX.preReveal(v); await revealCards(anim(v)); }
+  cur.open = open;
+  if (open) await FX.afterReveal(v, fxApi(v), { replay: (v.overlay.replayAt && Date.now() - v.overlay.replayAt < 15000) ? v.overlay.replayAt : 0 });
+}
+// 특수 연출(vs-fx.js)에 넘길 도구
+function showPop(s, b) { $('#popS').textContent = s; $('#popB').textContent = b; $('#popup').className = 'show'; clearTimeout(showPop.h); showPop.h = setTimeout(() => $('#popup').className = '', 4500); }
+const fxApi = v => ({ hit, toast: showPop, showEffect: v.overlay.showEffect !== false });
+async function playOut() { SFX.play('whooshDown'); $('#extras').innerHTML = ''; FX.reset(); root.classList.add('out'); await wait(1100); root.className = ''; }
+const anim = v => Q.get('anim') || v.overlay.anim || 'gacha';
+function extras(v) {
+  const m = v.match, ex = m.extras || {}, chips = [];
+  if (cur.open) {
+    for (const s of ['p1', 'p2']) if (ex['convert_' + s]) chips.push(`🔄 ${esc(m[s].name)} · ${esc(ex['convert_' + s].fromName)} → ${esc(ex['convert_' + s].toName)}`);
+    const O = s => m[s === 'p1' ? 'p2' : 'p1'].name;
+    for (const s of ['p1', 'p2']) if (ex['dice_' + s]) chips.push(ex['dice_' + s].kind === 'round' ? `🎲 ${esc(O(s))} 잡기 금지: ${esc(ex['dice_' + s].label)}라운드` : `✂ ${esc(O(s))} · ${esc(ex['dice_' + s].label)} 버튼 봉인`);
+    for (const s of ['p1', 'p2']) { const x = ex['seal_' + s]; if (x && x.moves && x.moves.length) chips.push(`🔒 ${esc(O(s))} 봉인: ${x.moves.map(esc).join(' · ')}`); }
+    for (const s of ['p1', 'p2']) { const x = ex['mirror_' + s]; if (x) chips.push(`🪞 ${esc(O(s))}도 ${esc(x.char.name)}(으)로 미러전`); }
+    for (const s of ['p1', 'p2']) { const x = ex['goldsun_' + s]; if (x) chips.push(x.mode === 'steal' ? `☀ 금태양: ${esc(m[s].name)}이(가) ${esc(x.card)} 빼앗음` : `☀ 금태양: ${esc(O(s))}의 ${esc(x.card)} 무효`); }
+    for (const s of ['p1', 'p2']) { const x = ex['release_' + s]; if (x) chips.push(x.none ? `🔓 ${esc(m[s].name)} 해제: 해제할 수 있는 것이 없습니다` : `🔓 ${esc(x.label)}`); }
+    for (const s of ['p1', 'p2']) { const x = ex['nothing_' + s]; if (x) chips.push(x.none ? `😶 네, 정말 아무 일도 없었네요` : `😶 아무 일도 없었다: ${esc(x.nullified)} 무효`); }
+    for (const s of ['p1', 'p2']) if (ex['adoptEmpty_' + s]) chips.push(`📭 ${esc(m[s].name)} 너 입양: 가져올 수 있는 증강이 없습니다`);
+    for (const a of m.asks || []) if (a.kind !== 'sphinxQ' && a.kind !== 'sphinxA') chips.push(`✍ ${esc(a.who)} ${esc(a.title)} 중...`);
+    if (ex.mirrorChar) chips.push(`🪞 미러전: ${esc(ex.mirrorChar.name)}`);
+    for (const s of ['p1', 'p2']) { const r = ex['rand_' + s]; if (r && !r.blocked) chips.push(`🎲 ${esc(m[s].name)} ${esc(r.cardName)}: 이번 게임 ${esc(r.name)}`); }   // 도박사 · 모쿠진 랜덤 캐릭터
+    for (const k of Object.keys(ex)) if (k.startsWith('rule_') && ex[k] && ex[k].text) chips.push(`⚖ ${esc(ex[k].text)}`);   // 상위 효과 때문에 발동하지 못한 것
+  }
+  $('#extras').innerHTML = chips.map(c => `<div class="chip">${c}</div>`).join('');
+  const pop = (k, t, s, b) => { if (t && t > (seen[k] || 0)) { const first = seen[k] === undefined; seen[k] = t; if (!first) { SFX.play(k === 'coin' ? 'coin' : k === 'dice' ? 'dice' : 'shine'); $('#popS').textContent = s; $('#popB').textContent = b; $('#popup').className = 'show'; clearTimeout(pop.h); pop.h = setTimeout(() => $('#popup').className = '', 4500); } } else if (seen[k] === undefined) seen[k] = t || 0; };
+  pop('coin', ex.coin && ex.coin.t, '🪙 운명의 화살', ex.coin ? ex.coin.result + (ex.coin.winner ? ' → ' + m[ex.coin.winner].name + ' 승' : '') : '');
+  pop('dice', ex.lastDice && ex.lastDice.t, '🎲 주사위', ex.lastDice ? String(ex.lastDice.value) : '');
+  pop('rc', ex.randomChar && ex.randomChar.t, '🎰 랜덤 캐릭터', ex.randomChar ? ex.randomChar.name : '');
+  for (const s of ['p1', 'p2']) {
+    const n = ex['nothing_' + s], r = ex['release_' + s], g = ex['goldsun_' + s], sl = ex['seal_' + s], mr = ex['mirror_' + s];
+    pop('nh' + s, n && n.t, '😶 그리고 아무 일도 없었다', n ? (n.none ? '네, 정말 아무 일도 없었네요' : `${n.nullified} 무효 — 평범한 게임`) : '');
+    pop('rl' + s, r && r.t, '🔓 해제', r ? (r.none ? '해제할 수 있는 것이 없습니다' : r.label) : '');
+    pop('gs' + s, g && g.t, '☀ 금태양', g ? (g.mode === 'steal' ? `${g.card} 빼앗음` : `${g.card} 무효`) : '');
+    pop('sl' + s, sl && sl.t, '🔒 봉인', sl ? sl.moves.join(' · ') : '');
+    pop('mr' + s, mr && mr.t, '🪞 거울', mr ? `${mr.char.name} 미러전` : '');
+    pop('ae' + s, ex['adoptEmpty_' + s] && ex['adoptEmpty_' + s].t, '📭 너 입양', '가져올 수 있는 증강이 없습니다');
+  }
+}
+function render(v) {
+  SFX.configure(v.overlay);
+  busy = busy.then(async () => {
+    const m = v.match, visible = !!m && v.overlay.mode !== 'hidden';
+    const replay = v.overlay.replayAt || 0;
+    if (!visible) { if (cur.visible) await playOut(); cur = { id: null, open: false, visible: false, replay }; return; }
+    const open = m.status === 'revealed' || m.status === 'done';
+    if (!cur.visible || cur.id !== m.id || (replay !== cur.replay)) {
+      if (cur.visible) await playOut();
+      seen = {}; cur = { id: m.id, open: false, visible: true, replay };
+      $('#extras').innerHTML = '';   // 이전 경기 표시가 남지 않게
+      await playIn(v);
+    } else {
+      fill(v);
+      if (open && !cur.open) { FX.preReveal(v); await revealCards(anim(v)); cur.open = true; await FX.afterReveal(v, fxApi(v)); }
+      if (!open && cur.open) { resetCards(false); cur.open = false; }
+      cur.replay = replay;
+    }
+    extras(v);
+    if (cur.open) await FX.update(v, fxApi(v));
+  });
+}
+poll('/api/overlay/poll', render, () => {});
+</script></body></html>

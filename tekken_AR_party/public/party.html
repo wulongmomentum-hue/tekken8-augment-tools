@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>증강 능력 대전 · 파티 모드</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/style.css"><script src="/common.js"></script><script src="/asks-ui.js"></script>
+<style>
+  .bracket { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 4px; }
+  .round { min-width: 170px; } .round h3 { font-size: 12px; color: var(--sub); margin: 0 0 6px; font-weight: 600; }
+  .bm { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
+  .bm.now { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .bp { padding: 4px 8px; font-size: 13px; display: flex; justify-content: space-between; } .bp + .bp { border-top: 1px solid var(--line); }
+  .bp.w { color: var(--good); font-weight: 700; } .bp.l { color: var(--sub); text-decoration: line-through; }
+  .cur .names { font-size: 22px; font-weight: 800; margin: 4px 0 10px; }
+  .tools { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+  .tools .grp { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; } .tools .grp b { font-size: 11px; color: var(--sub); font-weight: 500; }
+  .notes { font-size: 12px; color: var(--sub); margin-top: 8px; } .notes div::before { content: '· '; }
+  .mem { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .champ { font-size: 34px; font-weight: 900; color: var(--accent); }
+  ol.help { margin: 6px 0 0; padding-left: 18px; color: var(--sub); font-size: 12px; }
+  label.f { display: block; margin: 8px 0 2px; font-size: 12px; color: var(--sub); }
+  .won { outline: 2px solid var(--good); border-radius: 10px; }
+</style></head>
+<body><div class="wrap">
+  <div class="top">
+    <h1>🎮 파티 모드</h1><span id="botBadge" class="badge"></span><span class="sub" id="conn"></span>
+  </div>
+  <div id="app"></div>
+</div>
+<script>
+let V = null, peek = false;
+const act = (type, body) => post('/api/party/action', { type, ...(body || {}) });
+const run = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg); } catch (e) { toast(e.message, true); } };
+const STATUS = { lobby: '참가 모집 중', playing: '게임 중', done: '끝남' };
+const MSTATUS = { waiting: '선택 기다리는 중', preparing: '너 입양 선택 중', revealed: '증강 공개 · 경기 중', done: '끝남' };
+
+function botBadge(d) {
+  const b = $('#botBadge');
+  if (d.status === 'ready') { b.className = 'badge ok'; b.textContent = '디스코드 봇 연결됨'; }
+  else { b.className = 'badge ' + (d.status === 'error' ? 'bad' : 'warn'); b.textContent = '디스코드: ' + (d.message || d.status); }
+}
+function setupHTML(d) {
+  return `<div class="panel" style="max-width:640px">
+    <h2>새 파티 열기</h2>
+    <p class="sub">디스코드 채널에 파티 게시판이 올라가고, 사람들이 <b>✋ 참가하기</b>를 눌러 들어옵니다. 모이면 아래에서 시작하세요. 한 판(즉석 토너먼트)이 끝나면 종료합니다.</p>
+    <label class="f">파티 이름</label><input id="fTitle" style="width:100%" value="증강 능력 대전 파티">
+    <label class="f">게시판을 올릴 디스코드 채널 ID</label><input id="fCh" style="width:100%" placeholder="예: 123456789012345678" value="${esc(d.partyChannelId)}">
+    <div class="row"><label class="f" style="margin:0">최대 인원</label><input type="number" id="fMax" min="2" max="16" value="8">
+      <label class="f" style="margin:0 0 0 12px">첫 증강 후보</label><input type="number" id="fChoices" min="1" max="5" value="3"><span class="sub">장</span></div>
+    <div class="row" style="justify-content:flex-end"><button class="primary" id="openBtn" ${d.status === 'ready' ? '' : 'disabled'}>파티 열기</button></div>
+    ${d.status === 'ready' ? '' : `<p class="sub" style="color:var(--bad)">디스코드 봇이 연결되어야 열 수 있어요. 아래 <b>디스코드 연결</b>을 확인하세요.</p>`}
+    <details><summary>채널 ID 찾는 법 · 봇 권한</summary><ol class="help">
+      <li>디스코드 설정 → 고급 → <b>개발자 모드</b> 켜기</li>
+      <li>게시판을 올릴 채널을 우클릭 → <b>채널 ID 복사</b></li>
+      <li>그 채널에서 봇 역할에 <b>채널 보기 · 메시지 보내기 · 링크 첨부 · 메시지 기록 보기</b> 허용</li>
+    </ol></details>
+  </div>`;
+}
+function discordHTML(d, open) {
+  const probs = (d.problems || []).filter(Boolean);
+  return `<div class="panel" style="max-width:640px"><details ${open ? 'open' : ''}><summary><b>디스코드 연결</b> ${d.status === 'ready' ? '<span class="badge ok">연결됨</span>' : '<span class="badge warn">설정 필요</span>'}</summary>
+    <ol class="help">
+      <li>봇 토큰: 이 폴더의 <b>.env.example</b>을 복사해 이름을 <b>.env</b>로 바꾸고 <code>DISCORD_BOT_TOKEN=</code> 뒤에 넣은 뒤 프로그램을 다시 켜세요. ${d.tokenSet ? '<span class="badge ok">토큰 확인됨</span>' : '<span class="badge bad">토큰 없음</span>'}</li>
+      <li>서버 ID: 디스코드 서버 이름을 우클릭 → <b>서버 ID 복사</b> (개발자 모드 필요)</li>
+    </ol>
+    <div class="row"><input id="fGuild" style="flex:1" placeholder="서버 ID" value="${esc(d.guildId || '')}"><button data-act="saveGuild">저장</button><button data-act="recheck" ${d.status === 'ready' ? '' : 'disabled'}>권한 다시 점검</button></div>
+    ${d.message ? `<p class="sub">${esc(d.message)}</p>` : ''}
+    ${probs.length ? `<ul class="help">${probs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+  </details></div>`;
+}
+function memberRow(m, lobby) {
+  const st = lobby ? '' : m.status === 'eliminated' ? '<span class="badge">탈락</span>' : m.pending === 'initialPick' ? '<span class="badge warn">첫 증강 고르는 중</span>' : m.pending === 'afterWin' ? '<span class="badge warn">승리 후 선택 중</span>' : m.pending === 'adopt' ? '<span class="badge warn">입양 선택 중</span>' : '<span class="badge ok">준비됨</span>';
+  return `<div class="mem"><span>${esc(m.name)} ${st}</span><span class="row" style="margin:0">${peek && m.card ? cardHTML(m.card, { size: 'mini', noEffect: true }) : ''}${lobby ? `<button class="small danger" data-act="kick" data-uid="${esc(m.uid)}">내보내기</button>` : ''}</span></div>`;
+}
+function bracketHTML(b) {
+  return `<div class="bracket">${b.map(rd => `<div class="round"><h3>${esc(rd.name)}</h3>${rd.slots.map(s => {
+    const p = n => !n ? `<div class="bp"><span class="sub">${s.bye ? '부전승' : '—'}</span></div>` : `<div class="bp ${s.w ? (s.w === n ? 'w' : 'l') : ''}"><span>${esc(n)}</span>${s.w === n ? '<span>🏆</span>' : ''}</div>`;
+    return `<div class="bm ${s.now ? 'now' : ''}">${p(s.a)}${p(s.b)}</div>`; }).join('')}</div>`).join('')}</div>`;
+}
+function currentHTML(c) {
+  if (!c) return '<p class="sub">진행할 경기가 없습니다.</p>';
+  const revealed = c.status === 'revealed';
+  const gmSide = s => `<div class="grp"><b>${esc(c[s].name)}</b>
+    <button class="small" data-act="gm" data-a="sphinx" data-side="${s}" title="상대가 틀림 → 상대 증강 제거">스핑크스 성공</button>
+    <button class="small" data-act="gm" data-a="goldSunNullify" data-side="${s}">금태양: 무효</button>
+    <button class="small" data-act="gm" data-a="goldSunSteal" data-side="${s}">금태양: 빼앗기</button>
+    <button class="small" data-act="gm" data-a="mimic" data-side="${s}">모방</button>
+    <button class="small" data-act="gm" data-a="nullify" data-side="${s}">무효</button>
+    <button class="small" data-act="gm" data-a="restore" data-side="${s}">원래대로</button>
+    <button class="small" data-act="coin" data-side="${s}">🪙 동전</button></div>`;
+  return `<div class="cur">
+    <div class="sub">${esc(c.round)} · ${MSTATUS[c.status] || c.status}${c.blockers.length ? ` · 기다리는 중: ${esc(c.blockers.join(', '))}` : ''}</div>
+    <div class="names">${esc(c.p1.name)} <span style="color:var(--accent)">VS</span> ${esc(c.p2.name)}</div>
+    <div class="vs"><div>${cardHTML(c.p1.card, { emptyText: revealed ? '증강 없음' : '공개 전', memo: true })}</div><div class="mid">VS</div><div>${cardHTML(c.p2.card, { emptyText: revealed ? '증강 없음' : '공개 전', memo: true })}</div></div>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" data-act="winner" data-side="p1" ${revealed && !c.standPending && !(c.askList || []).length ? '' : 'disabled'}>🏆 ${esc(c.p1.name)} 승</button>
+      <button class="primary" data-act="winner" data-side="p2" ${revealed && !c.standPending && !(c.askList || []).length ? '' : 'disabled'}>🏆 ${esc(c.p2.name)} 승</button>
+      ${c.standPending ? '<button data-act="standRandom" title="카드 주인이 지목하지 못할 때 랜덤으로 정합니다">🧍 스탠드 술사 랜덤 지목</button>' : ''}
+      ${c.status === 'waiting' ? '<button data-act="force" title="아직 고르지 않은 사람은 자동으로 골라 주고 공개합니다">강제 공개</button>' : ''}
+      <button data-act="undo" title="마지막 결과를 취소합니다 (승자가 아직 고르지 않았을 때)">↩ 결과 취소</button>
+    </div>
+    ${revealed ? `<div class="row" style="margin-top:10px;align-items:center">
+      ${c.ingame ? '<button data-act="gameBack">↩ VS 화면으로</button>' : `<button class="primary" data-act="gameStart" ${(c.askList || []).length ? 'disabled' : ''} title="VS 화면을 경기 중 화면(작은 증강 띠 + 점수판)으로 바꿔요">🎮 게임 시작</button>`}
+      <button data-act="sideSwap" title="철권에서 왼쪽 선수가 오른쪽(2P)이면 눌러 좌우를 맞춰요">⇄ 좌우 바꾸기 (왼쪽 ${esc((c.sideSwap ? c.p2 : c.p1).name)})</button>
+      <span class="sub">📊 점수판</span> ${esc(c.p1.name)} <button class="small" data-act="score" data-side="p1" data-d="-1">−</button><button class="small" data-act="score" data-side="p1" data-d="1">+</button>
+      <b>${c.score.p1} : ${c.score.p2}</b> <button class="small" data-act="score" data-side="p2" data-d="-1">−</button><button class="small" data-act="score" data-side="p2" data-d="1">+</button> ${esc(c.p2.name)}
+    </div>` : ''}
+    ${(c.askList || []).length ? `<div style="margin-top:10px"><div class="sub">✍ 공개 후 입력 — 해당 참가자에게 물어보고 대신 입력하세요. 다 끝나야 승자를 넣을 수 있어요. <button class="small" data-act="skipAsks">건너뛰기</button></div>${AsksUI.html(c.askList, { onBehalf: true })}</div>` : ''}
+    ${c.notes.length ? `<div class="notes">${c.notes.map(n => `<div>${esc(n)}</div>`).join('')}</div>` : ''}
+    ${revealed ? `<details ${sessionStorage.getItem('gm') === '1' ? 'open' : ''} id="gmBox"><summary>GM 도구 (스핑크스·금태양·모방 등)</summary><div class="tools">${gmSide('p1')}${gmSide('p2')}
+      <div class="grp"><b>랜덤</b><button class="small" data-act="gm" data-a="dice" data-arg="5">🎲 1~5</button><button class="small" data-act="gm" data-a="dice" data-arg="6">🎲 1~6</button><button class="small" data-act="gm" data-a="randomChar">🎰 캐릭터</button></div></div></details>` : ''}
+  </div>`;
+}
+function screenHTML(o) {
+  const base = location.origin + '/overlay-vs.html';
+  return `<div class="panel"><h2>화면 (VS 연출)</h2>
+    <div class="row"><button class="primary" data-act="openScreen">🖥 화면 공유용 창 열기</button><button data-act="copy" data-text="${esc(base)}">OBS 주소 복사</button></div>
+    <p class="sub">창을 열고 디스코드 <b>화면 공유</b>로 그 창을 보여 주세요. 처음 한 번 창 안의 <b>🔇 소리 켜기</b>를 눌러야 효과음이 납니다. 방송한다면 OBS 브라우저 소스(1920×1080)에 주소를 넣으세요.</p>
+    <div class="row"><span class="sub">공개 연출</span><select id="anim">${[['clash', '충돌'], ['gacha', '가챠'], ['flip', '뒤집기']].map(([k, n]) => `<option value="${k}" ${o.anim === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <button data-act="replay">↻ 다시 재생</button></div>
+    <div class="row"><label><input type="checkbox" id="showEffect" ${o.showEffect !== false ? 'checked' : ''}> 카드 효과 글 표시</label>
+      <label><input type="checkbox" id="sound" ${o.sound ? 'checked' : ''}> 효과음</label><input type="range" id="volume" min="0" max="1" step="0.05" value="${o.volume}" style="width:110px">
+      <label><input type="checkbox" id="hidden" ${o.mode === 'hidden' ? 'checked' : ''}> 화면 숨기기</label></div>
+  </div>`;
+}
+function render(j) {
+  V = j; botBadge(j.discord); $('#conn').textContent = '';
+  const p = j.party;
+  if (!p.open) { $('#app').innerHTML = setupHTML(j.discord) + discordHTML(j.discord, j.discord.status !== 'ready'); return; }
+  const lobby = p.status === 'lobby';
+  const head = `<div class="panel full"><div class="row" style="justify-content:space-between;margin:0">
+    <div><h2 style="margin:0">${esc(p.title)}</h2><span class="sub">${STATUS[p.status]} · ${p.members.length}${lobby ? '/' + p.maxPlayers : ''}명 · 채널 ${esc(p.channelId)}</span></div>
+    <div class="row" style="margin:0"><button data-act="repost" title="게시판 메시지가 안 보이거나 지워졌을 때">게시판 다시 올리기</button><button class="danger" data-act="end">파티 종료</button></div></div></div>`;
+  let main = '';
+  if (lobby) {
+    main = `<div class="panel"><h2>참가자 (${p.members.length}/${p.maxPlayers})</h2>
+      ${p.members.length ? p.members.map(m => memberRow(m, true)).join('') : '<p class="sub">디스코드 게시판에서 ✋ 참가하기를 누르면 여기에 나타나요.</p>'}
+      <div class="row" style="margin-top:12px"><span class="sub">최대 인원</span><input type="number" id="maxIn" min="2" max="16" value="${p.maxPlayers}"><button class="small" data-act="setMax">변경</button>
+      <button class="primary" style="margin-left:auto" data-act="start" ${p.members.length >= 2 ? '' : 'disabled'}>▶ ${p.members.length}명으로 시작</button></div>
+      <p class="sub">시작하면 대진표가 랜덤으로 만들어지고(모자라면 부전승), 모두에게 첫 증강 후보 카드가 갑니다.</p></div>`;
+  } else {
+    const champ = p.status === 'done' && p.champion ? `<div class="panel full" style="text-align:center"><div class="sub">우승</div><div class="champ">🏆 ${esc(p.champion.name)}</div>${p.champion.card ? `<div class="row" style="justify-content:center">${cardHTML(p.champion.card)}</div>` : ''}<p class="sub">다 끝났으면 위의 <b>파티 종료</b>를 눌러 주세요. 게시판이 "종료"로 바뀝니다. 결승 결과를 고쳐야 하면 ↩ 결과 취소.</p><button data-act="undo">↩ 결과 취소</button></div>` : '';
+    main = champ + (p.status === 'playing' ? `<div class="panel"><h2>지금 경기</h2>${currentHTML(p.current)}</div>` : '') +
+      `<div class="panel"><h2>참가자</h2><label class="sub"><input type="checkbox" id="peek" ${peek ? 'checked' : ''}> 모든 카드 보기 (방장이 함께 플레이하면 끄세요)</label>${p.members.map(m => memberRow(m, false)).join('')}<p class="sub">버림 더미 ${p.discard}장</p></div>
+      <div class="panel full"><h2>대진표</h2>${bracketHTML(p.bracket)}</div>`;
+  }
+  $('#app').innerHTML = `<div class="grid">${head}${main}${screenHTML(p.overlay)}<div class="panel"><h2>기록</h2><div class="log">${p.log.map(l => `<div>${fmtTime(l.t)} ${esc(l.text)}</div>`).join('')}</div></div>${discordHTML(j.discord, false)}</div>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'openBtn') return run(() => act('open', { title: $('#fTitle').value, channelId: $('#fCh').value, maxPlayers: $('#fMax').value, initialChoices: $('#fChoices').value }), '파티를 열었습니다. 디스코드 채널을 확인하세요');
+  const d = b.dataset, a = d.act; if (!a) return;
+  const H = {
+    kick: () => run(() => act('kick', { uid: d.uid })),
+    setMax: () => run(() => act('setMax', { max: $('#maxIn').value }), '변경했습니다'),
+    start: () => confirm('지금 인원으로 시작할까요? 시작하면 더 이상 참가할 수 없습니다.') && run(() => act('start'), '시작했습니다'),
+    winner: () => run(() => act('winner', { side: d.side })),
+    gameStart: () => run(() => act('gameStart', { on: true })), gameBack: () => run(() => act('gameStart', { on: false })), sideSwap: () => run(() => act('sideSwap')), score: () => run(() => act('boardScore', { side: d.side, d: Number(d.d) })),
+    force: () => confirm('아직 고르지 않은 사람은 첫 번째 후보(또는 유지)로 자동 선택하고 공개할까요?') && run(() => act('reveal', { force: true })),
+    undo: () => confirm('마지막 경기 결과를 취소할까요?') && run(() => act('undo'), '취소했습니다'),
+    skipAsks: () => confirm('공개 후 입력을 건너뛸까요?') && run(() => act('skipAsks')),
+    gm: () => run(() => act('gm', { action: d.a, side: d.side || null, arg: d.arg ? Number(d.arg) : undefined }), '적용했습니다'),
+    coin: () => { const call = prompt('동전의 어느 면을 골랐나요? (앞 / 뒤)', '앞'); if (call === null) return; if (!['앞', '뒤'].includes(call.trim())) return toast('앞 또는 뒤로 입력하세요', true); run(() => act('gm', { action: 'coin', side: d.side, arg: call.trim() })); },
+    repost: () => run(() => act('repost'), '게시판을 다시 올립니다'),
+    end: () => confirm('파티를 종료할까요? 진행 기록이 지워지고 디스코드 게시판은 "종료"로 바뀝니다.') && run(() => act('end'), '파티를 종료했습니다'),
+    openScreen: () => window.open('/overlay-vs.html?bg=1', 'partyScreen', 'width=1280,height=720'),
+    copy: () => copyText(d.text),
+    replay: () => run(() => act('setOverlay', { replay: true })),
+    saveGuild: () => run(() => post('/api/discord/config', { guildId: $('#fGuild').value.trim() }), '저장했습니다. 봇이 다시 연결합니다'),
+    recheck: () => run(async () => { const r = await post('/api/discord/recheck', {}); toast(r.problems && r.problems.length ? '확인할 점이 있어요 (아래 목록)' : '권한 문제 없음'); }),
+    standRandom: () => confirm('스탠드 술사 주인 대신 랜덤으로 지목할까요?') && run(() => act('standRandom'), '지목했습니다'),
+  };
+  H[a] && H[a]();
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'peek') { peek = t.checked; restart(); }
+  if (t.id === 'anim') run(() => act('setOverlay', { anim: t.value }));
+  if (t.id === 'showEffect') run(() => act('setOverlay', { showEffect: t.checked }));
+  if (t.id === 'sound') run(() => act('setOverlay', { sound: t.checked }));
+  if (t.id === 'volume') run(() => act('setOverlay', { volume: Number(t.value) }));
+  if (t.id === 'hidden') run(() => act('setOverlay', { mode: t.checked ? 'hidden' : 'match' }));
+});
+document.addEventListener('toggle', e => { if (e.target.id === 'gmBox') sessionStorage.setItem('gm', e.target.open ? '1' : '0'); }, true);
+// 입력 중에는 화면을 다시 그리지 않음 (타이핑이 지워지지 않게)
+let stop = null, held = null;
+const typing = () => { const a = document.activeElement; return a && ['INPUT', 'TEXTAREA'].includes(a.tagName) && a.type !== 'checkbox' && a.type !== 'range'; };
+function onData(j) { if (typing()) { held = j; return; } render(j); }
+document.addEventListener('focusout', () => setTimeout(() => { if (held && !typing()) { const j = held; held = null; render(j); } }, 50));
+function restart() { stop && stop(); stop = poll('/api/party/poll' + (peek ? '?peek=1' : ''), onData, err => { $('#conn').textContent = '⚠ ' + err; }); }
+restart();
+AsksUI.bind((id, value) => act('ask', { id, value }).then(() => toast('입력했습니다')));
+</script></body></html>

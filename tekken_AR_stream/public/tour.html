@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>증강 능력 대전 · 시청자 미니 토너먼트</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+<script src="/common.js"></script><script src="/asks-ui.js"></script>
+<script src="/host-common.js"></script>
+<link rel="stylesheet" href="/host.css">
+<style>
+  .bracket{display:flex;gap:14px;overflow-x:auto;padding-bottom:4px}.round{min-width:170px}.round h3{font-size:14px;color:var(--sub);margin:0 0 6px;font-family:inherit;font-weight:700}
+  .bm{border:1px solid var(--line);border-radius:8px;margin-bottom:8px;overflow:hidden}.bm.now{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}
+  .bp{padding:4px 8px;font-size:13px;display:flex;justify-content:space-between}.bp+.bp{border-top:1px solid var(--line)}.bp.w{color:var(--good);font-weight:700}.bp.l{color:var(--sub);text-decoration:line-through}
+  .champ{font-family:"Black Han Sans",sans-serif;font-size:40px;color:var(--gold)}
+</style></head>
+<body>
+<div class="top"><div class="logo">증강 능력 대전 · 미니 토너먼트</div><nav class="row" id="nav"></nav><span id="chzBadge" class="badge"></span><span class="sub" id="conn"></span></div>
+<main id="app"><p class="sub">불러오는 중...</p></main>
+<script>
+let V = null;
+const act = (type, body) => post('/api/action', { type, ...(body || {}) });
+const run = async (fn, ok) => { try { await fn(); if (ok) toast(ok); } catch (e) { toast(e.message, true); } };
+const KIND = { initialPick: '증강 고르기', afterWin: '승리 후 선택', adopt: '너 입양', loser: '패배 후 선택 (유지 / 새 카드)' };
+const CTL = { direct: '스트리머가 직접', vote: '채팅 투표', random: '랜덤', self: '본인 채팅', link: '본인 링크 (몰래)' };
+const ST = { off: '꺼짐', signup: '참가 접수 중', playing: '진행 중', done: '끝남' };
+function cardHTML(c, opts = {}) {
+  if (!c) return `<div class="card none"><div class="n">${esc(opts.empty || '증강 없음')}</div></div>`;
+  return `<div class="card" style="--tc:${c.color}"><div class="t">${esc(c.tierName)}<span>${esc(c.timing)}</span></div><div class="n">${esc(c.name)}</div><div class="e">${esc(c.effect)}</div>${c.memo && opts.memo ? `<div class="m">${esc(c.memo)}</div>` : ''}</div>`;
+}
+function chzBadge(c) {
+  const b = $('#chzBadge');
+  b.className = 'badge ' + (c.status === 'ready' ? 'ok' : c.status === 'off' ? '' : c.status === 'error' ? 'bad' : 'warn');
+  b.textContent = c.status === 'ready' ? `치지직 채팅 연결됨${c.channelName ? ' · ' + c.channelName : ''}` : `치지직: ${c.message}`;
+}
+function setupPanel() {
+  const off = ['off', 'done'].includes(V.status), sign = V.status === 'signup', dis = off || sign ? '' : 'disabled';
+  const sel = (id, val, opts) => `<select id="${id}" ${dis}>${opts.map(([k, n]) => `<option value="${k}" ${val === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+  return `<div class="panel full"><div class="row" style="justify-content:space-between"><h2 style="margin:0">🏆 ${esc(V.title)} <span class="badge ${V.status === 'playing' ? 'warn' : V.status === 'signup' ? 'ok' : ''}">${ST[V.status]}</span></h2>
+    <div class="row">${off ? `<button class="go big" data-act="signup">📣 참가 접수 시작</button>` : ''}${sign ? `<button class="go big" data-act="start" ${V.entries.length + (V.includeStreamer ? 1 : 0) >= 2 ? '' : 'disabled'}>▶ 시작</button><button class="ghost small" data-act="cancelT">접수 취소</button>` : ''}${V.status === 'playing' ? `<button class="ghost small" data-act="cancelT" title="진행 중인 토너먼트를 닫아요">토너먼트 닫기</button>` : ''}</div></div>
+    <div class="settings" style="margin-top:12px">
+      <label>제목<input id="tTitle" value="${esc(V.title)}" ${dis}></label>
+      <label>최대 인원 (4~16)<input type="number" id="tMax" min="4" max="16" value="${V.maxPlayers}" ${dis}></label>
+      <label>넘치면${sel('tPick', V.pickMode, [['first', '먼저 온 순서'], ['random', '랜덤으로 뽑기']])}</label>
+      <label>시청자 카드 결정${sel('tCtlV', V.ctl.viewer, [['link', '본인 링크 — 몰래 (추천)'], ['self', '본인 채팅 (공개)'], ['vote', '채팅 투표'], ['random', '랜덤']])}</label>
+      <label>스트리머 카드 결정${sel('tCtlS', V.ctl.streamer, [['direct', '스트리머가 직접 (몰래)'], ['vote', '채팅 투표'], ['random', '랜덤']])}</label>
+      <label>투표 시간 (초)<input type="number" id="tSec" min="5" max="180" value="${V.voteSec}" ${dis}></label>
+      <label>카드 후보 수<input type="number" id="tChoices" min="2" max="5" value="${V.initialChoices}" ${dis}></label>
+      <label title="판에서 진 쪽이 지금 카드 유지 / 새 카드 2장 중 하나를 고름"><input type="checkbox" id="tLoser" ${V.loserPick ? 'checked' : ''} ${dis}> 진 쪽 카드 바꾸기</label>
+      <label>대진마다<select id="tBestOf" ${dis}>${[[1, '단판'], [3, '3판 2선승'], [5, '5판 3선승']].map(([n, t]) => `<option value="${n}" ${V.bestOf === n ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="chk"><input type="checkbox" id="tStreamer" ${V.includeStreamer ? 'checked' : ''} ${dis}> 스트리머(${esc(V.streamer)})도 참가</label>
+    </div>
+    ${off || sign ? `<div class="row" style="margin-top:10px"><button class="small" data-act="saveT">설정 저장</button><span class="sub">링크 선택 시간(${V.linkSec}초) · 숫자만 쳐도 투표 여부는 1:1 화면의 설정을 같이 써요.</span></div>` : ''}
+    ${sign ? signupList() : ''}</div>`;
+}
+function signupList() {
+  return `<h3 style="margin-top:14px;font-size:20px">접수 ${V.entries.length}명 ${V.includeStreamer ? '+ 스트리머' : ''}</h3>
+    <div class="row" style="margin-top:6px">${V.entries.map(e => `<span class="badge" style="font-size:13px">${esc(e.name)} <a href="#" data-act="rmEntry" data-h="${esc(e.hash)}" style="color:var(--sub);text-decoration:none">✕</a></span>`).join('') || '<span class="sub">채팅에 <code>!참가</code>를 치면 여기에 나와요.</span>'}</div>
+    <div class="row" style="margin-top:8px"><input id="tAdd" placeholder="이름으로 직접 추가 (채팅 없는 참가자)"><button class="small" data-act="addEntry">추가</button></div>`;
+}
+function decisionHTML(d) {
+  const v = V.vote && V.vote.key === d.key ? V.vote : null;
+  const head = `<b>${esc(d.who)}</b> · ${KIND[d.kind]} <span class="badge">${CTL[d.ctl]}</span>`;
+  const left = v ? Math.max(0, Math.ceil((v.endsAt - Date.now()) / 1000)) : 0;
+  if (v && v.hidden) return `<div class="panel" style="border-color:var(--gold)"><div class="row" style="justify-content:space-between"><div>${head} — 🤫 링크 페이지에서 몰래 고르는 중</div>
+    <div class="row"><span class="badge warn" id="vleft">${left}초</span><button class="small" data-act="ext">+15초</button><button class="small" data-act="close">마감 (랜덤)</button></div></div>
+    ${V.tunnel && V.tunnel.url ? '' : '<p class="sub" style="color:var(--bad)">온라인 주소가 꺼져 있어요 — 🔗 링크 선택에서 켜 주세요.</p>'}</div>`;
+  if (v) return `<div class="panel" style="border-color:var(--gold)"><div class="row" style="justify-content:space-between"><div>${head} — ${v.self ? '본인이 채팅으로 고르는 중' : `투표 중 (${v.total}명)`}</div>
+    <div class="row"><span class="badge warn" id="vleft">${left}초</span><button class="small" data-act="ext">+15초</button><button class="small go" data-act="close">지금 마감</button></div></div>
+    <div class="cards">${v.options.map(o => `<div><div class="sub">채팅 <b style="color:var(--gold)">${o.n}</b> · ${esc(o.label)} — ${o.votes}표</div>${o.card ? cardHTML(o.card) : ''}<button class="small ghost" style="margin-top:6px;width:100%" data-act="force" data-k="${esc(o.k)}">이걸로 정하기</button></div>`).join('')}</div></div>`;
+  if (d.ctl === 'direct') return `<div class="panel" style="border-color:var(--gold)"><div>${head} — <b style="color:var(--gold)">골라 주세요</b></div>
+    <div class="cards">${d.options.map(o => `<div>${o.card ? cardHTML(o.card) : ''}<button class="go small" style="margin-top:6px;width:100%" data-act="choose" data-key="${esc(d.key)}" data-k="${esc(o.k)}">${esc(o.label)}</button></div>`).join('')}</div></div>`;
+  return `<div class="sub">${head} — 차례를 기다리는 중</div>`;
+}
+function playPanel() {
+  if (V.status !== 'playing' && V.status !== 'done') return '';
+  if (V.status === 'done') return `<div class="panel full" style="text-align:center"><div class="sub">우승</div><div class="champ">🏆 ${esc(V.champion ? V.champion.name : '')}</div>${V.champion && V.champion.card ? `<div style="max-width:420px;margin:10px auto">${cardHTML(V.champion.card)}</div>` : ''}<button class="go" data-act="signup">📣 새 토너먼트 접수 시작</button></div>`;
+  const m = V.match, rev = m && m.status === 'revealed', banWait = m && ((m.bans && m.bans.some(b => b.pending)) || (m.arrows && m.arrows.some(a => a.pending)) || (m.fates && m.fates.some(f => f.stage !== 'done')) || (m.askList && m.askList.length));
+  return `<div class="panel full"><div class="row" style="justify-content:space-between"><h2 style="margin:0">지금 경기 <span class="sub">${esc(V.round || '')}</span></h2>
+    <div class="row">${rev ? `<button class="small" data-act="sideSwap" title="철권에서 내가 오른쪽(2P)이면 눌러 게임 중 띠의 좌우를 맞춰요">⇄ 좌우 바꾸기 <span class="sub">(왼쪽 ${esc(m[V.sideSwap ? 'p2' : 'p1'].name)} · 오른쪽 ${esc(m[V.sideSwap ? 'p1' : 'p2'].name)})</span></button>` : ''}${rev ? (V.ingame ? `<button class="ghost" data-act="gameBack">↩ VS 화면으로</button>` : `<button class="go big" data-act="gameStart" ${V.playBlocker ? `disabled title="${esc(V.playBlocker)}"` : ''}>🎮 게임 시작</button>`) : ''}${rev ? `${V.series ? `<span class="badge" style="font-size:18px">${V.series.game}판째 · ${esc(m.p1.name)} ${V.series.p1} : ${V.series.p2} ${esc(m.p2.name)} <span class="sub">(${V.series.need}승 먼저)</span></span>` : ''}<button class="red big" data-act="win" data-side="p1" ${banWait ? 'disabled' : ''}>🏆 ${esc(m.p1.name)} ${V.series ? '이번 판 ' : ''}승</button><button class="blue big" data-act="win" data-side="p2" ${banWait ? 'disabled' : ''}>🏆 ${esc(m.p2.name)} ${V.series ? '이번 판 ' : ''}승</button>${V.series && V.series.game > 1 ? `<button class="small" data-act="undoGame">↶ 마지막 판 되돌리기</button>` : ''}` : `<span class="badge warn">카드 준비 중</span>`}
+      <button class="small ghost" data-act="forceAll" title="안 고른 사람은 랜덤으로 정하고 진행 (자리에 없을 때)">강제 진행</button></div></div>
+    <div class="vs2" style="margin-top:12px">
+      <div class="side s"><h3>${esc(V.now ? V.now.a : '')}</h3>${m ? cardHTML(m.p1.card, { memo: true, empty: rev ? '증강 없음' : '공개 전' }) : '<div class="card none"><div class="n">카드 준비 중</div></div>'}</div>
+      <div class="side o"><h3>${esc(V.now ? V.now.b : '')}</h3>${m ? cardHTML(m.p2.card, { memo: true, empty: rev ? '증강 없음' : '공개 전' }) : '<div class="card none"><div class="n">카드 준비 중</div></div>'}</div>
+    </div>
+    ${m && m.notes.length ? `<div class="notes">${m.notes.map(n => `<div>${esc(n)}</div>`).join('')}</div>` : ''}
+    ${arrowPanelHTML(m, true)}${banPanelHTML(m, V.chars, true)}${fatePanelHTML(m, V.chars, true)}${asksPanelHTML(m, true)}
+    ${V.decisions.length ? `<div style="display:grid;gap:10px;margin-top:12px">${V.decisions.map(decisionHTML).join('')}</div>` : ''}
+    ${V.lastVote ? `<p class="sub" style="margin-top:10px">마지막 결정: ${esc(V.lastVote.who)} → ${esc(V.lastVote.label)} (${esc(V.lastVote.how)})</p>` : ''}
+    ${rev ? `<details style="margin-top:10px"><summary class="sub">GM 도구</summary><div class="row" style="margin-top:8px">${['p1', 'p2'].map(s => `<b class="sub">${esc(m[s].name)}</b><button class="small" data-act="gm" data-a="sphinx" data-side="${s}">스핑크스 성공</button><button class="small" data-act="gm" data-a="goldSunNullify" data-side="${s}">금태양 무효</button><button class="small" data-act="gm" data-a="goldSunSteal" data-side="${s}">금태양 빼앗기</button><button class="small" data-act="gm" data-a="mimic" data-side="${s}">모방</button><button class="small" data-act="coin" data-side="${s}">🪙 동전</button>`).join('')}
+      <button class="small" data-act="gm" data-a="dice" data-arg="5">🎲 1~5</button><button class="small" data-act="gm" data-a="dice" data-arg="6">🎲 1~6</button><button class="small" data-act="gm" data-a="randomChar">🎰 랜덤 캐릭터</button></div></details>` : ''}</div>`;
+}
+function bracketPanel() {
+  if (!V.bracket) return '';
+  return `<div class="panel full"><h2>대진표</h2><div class="bracket">${V.bracket.map(rd => `<div class="round"><h3>${esc(rd.name)}</h3>${rd.slots.map(s => { const p = n => !n ? `<div class="bp"><span class="sub">${s.bye ? '부전승' : '—'}</span></div>` : `<div class="bp ${s.w ? (s.w === n ? 'w' : 'l') : ''}"><span>${esc(n)}</span>${s.w === n ? '<span>🏆</span>' : ''}</div>`; return `<div class="bm ${s.now ? 'now' : ''}">${p(s.a)}${p(s.b)}</div>`; }).join('')}</div>`).join('')}</div></div>`;
+}
+function membersPanel() {
+  if (!V.members.length) return '';
+  const PD = { initialPick: '고르는 중', afterWin: '승리 후 선택 중', adopt: '입양 선택 중', loserPick: '패배 후 선택 중' };
+  return `<div class="panel"><h2>참가자 (${V.members.length})</h2>${V.members.map(m => `<div class="qrow"><span>${m.isStreamer ? '🎙 ' : ''}${esc(m.name)} ${m.status === 'eliminated' ? '<span class="badge">탈락</span>' : m.pending ? `<span class="badge warn">${PD[m.pending]}</span>` : ''}</span><span class="sub">${m.card ? esc(m.card.name) : m.hidden ? '🤫 (공개 전)' : ''}</span></div>`).join('')}</div>`;
+}
+function chatPanel() {
+  const c = V.chzzk;
+  return `<div class="panel"><h2>💬 치지직 채팅</h2>
+    <div class="row"><input id="chCh" style="flex:1" placeholder="치지직 채널 주소" value="${esc(c.channelId || '')}"><button class="small go" data-act="chzConnect">연결</button><button class="small ghost" data-act="chzStop" ${c.status === 'off' ? 'disabled' : ''}>끊기</button></div>
+    <p class="sub">${esc(c.message)} · 명령어: <code>!참가</code> <code>!취소</code> · 링크 인증 <code>!인증 1234</code> · 투표 <code>1</code>~<code>${V.initialChoices}</code> · <code>!유지</code> <code>!약탈</code> <code>!새카드</code></p>
+    <div class="chat" id="chatBox">${V.chat.map(m => `<div><span class="sub">${fmtTime(m.t)}</span> <b>${esc(m.name)}</b>${esc(m.msg)}</div>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><input id="fkName" style="width:120px" placeholder="이름" value="테스트1"><input id="fkMsg" style="flex:1" placeholder="가짜 채팅 (예: !참가, 2)"><button class="small" data-act="fake">보내기</button></div></div>`;
+}
+function logPanel() { return `<div class="panel"><h2>📜 진행 기록</h2><div class="log">${V.log.map(l => `<div>${fmtTime(l.t)} ${esc(l.text)}</div>`).join('')}</div><p class="sub">오버레이는 1:1 화면과 같은 주소(<code>/overlay.html</code>)를 써요. 이 모드를 방송에 쓰면 대진표와 접수 화면이 나와요.</p></div>`; }
+function render(j) {
+  V = j; chzBadge(j.chzzk); $('#conn').textContent = ''; navHTML('tour', j.active);
+  const keep = $('#chatBox') ? $('#chatBox').scrollTop + $('#chatBox').clientHeight >= $('#chatBox').scrollHeight - 20 : true;
+  $('#app').innerHTML = `<section class="hero"><div><h1>증강 <b>능력</b> 대전</h1><p>시청자 미니 토너먼트</p></div></section>
+    ${j.active !== 'tour' ? '<p class="panel" style="margin-top:14px;border-color:var(--gold)">지금 방송(오버레이 · 채팅 명령어)은 <b>1:1 시청자 참여</b>에 연결돼 있어요. 참가 접수를 시작하면 자동으로 이 모드로 바뀌어요.</p>' : ''}
+    <div class="grid">${setupPanel()}${playPanel()}${bracketPanel()}${membersPanel()}${chatPanel()}${linkPanelHTML(j.tunnel, j.authed)}${logPanel()}</div>`;
+  const cb = $('#chatBox'); if (cb && keep) cb.scrollTop = cb.scrollHeight;
+}
+setInterval(() => { if (V && V.match && V.match.arrows && V.match.arrows.some(a => a.pending || !a.applied)) onData(V); }, 1000);
+setInterval(() => { const el = $('#vleft'); if (el && V && V.vote) el.textContent = Math.max(0, Math.ceil((V.vote.endsAt - Date.now()) / 1000)) + '초'; }, 250);
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  if (b.tagName === 'A') e.preventDefault();
+  const d = b.dataset, a = d.act;
+  const H = {
+    useHere: () => run(() => act('setActive', { mode: 'tour' }), '방송에 미니 토너먼트를 써요'),
+    signup: () => run(async () => { await saveT(); await act('tourSignup'); }, '참가 접수를 시작했어요 — 채팅에 !참가를 안내하세요'),
+    saveT: () => run(saveT, '저장했어요'),
+    start: () => confirm('지금 접수된 사람으로 시작할까요?') && run(() => act('tourStart'), '시작!'),
+    cancelT: () => confirm('토너먼트를 닫을까요?') && run(() => act('tourCancel')),
+    rmEntry: () => run(() => act('tourRemove', { hash: d.h })),
+    addEntry: () => { const n = $('#tAdd').value; $('#tAdd').value = ''; delete $('#tAdd').dataset.dirty; run(() => act('tourAdd', { name: n })); },
+    choose: () => run(() => act('tourChoose', { key: d.key, k: d.k })),
+    close: () => run(() => act('tourVoteClose')),
+    force: () => run(() => act('tourVoteClose', { k: d.k })),
+    ext: () => run(() => act('tourVoteExtend', { sec: 15 })),
+    forceAll: () => confirm('아직 안 고른 사람은 랜덤으로 정하고 진행할까요?') && run(() => act('tourForce')),
+    win: () => run(() => act('tourWinner', { side: d.side })),
+    undoGame: () => run(() => act('tourUndoGame')),
+    sideSwap: () => run(() => act('tourSideSwap')), gameStart: () => run(() => act('tourGameStart', { on: true }), '게임 시작! 방송 화면이 게임 중 띠로 바뀌었어요'), gameBack: () => run(() => act('tourGameStart', { on: false })),
+    gm: () => run(() => act('tourGm', { action: d.a, side: d.side || null, arg: d.arg ? Number(d.arg) : undefined }), '적용했어요'),
+    coin: () => { const c = prompt('동전의 어느 면을 골랐나요? (앞 / 뒤)', '앞'); if (c === null) return; if (!['앞', '뒤'].includes(c.trim())) return toast('앞 또는 뒤로 입력하세요', true); run(() => act('tourGm', { action: 'coin', side: d.side, arg: c.trim() })); },
+    chzConnect: () => { delete $('#chCh').dataset.dirty; run(() => act('chzzkConnect', { channel: $('#chCh').value }), '연결을 시도합니다'); },
+    chzStop: () => run(() => act('chzzkStop')),
+    fake: () => { const msg = $('#fkMsg').value; if (!msg.trim()) return; run(() => act('fakeChat', { name: $('#fkName').value, msg })); $('#fkMsg').value = ''; delete $('#fkMsg').dataset.dirty; },
+    copy: () => copyText(d.text),
+    onlineStart: () => run(() => act('onlineStart'), '온라인 주소를 만드는 중이에요'),
+    onlineStop: () => confirm('온라인 주소를 끌까요?') && run(() => act('onlineStop')),
+  };
+  H[a] && H[a]();
+});
+async function saveT() {
+  if (!$('#tTitle') || $('#tTitle').disabled) return;
+  await act('tourSetup', { title: $('#tTitle').value, maxPlayers: $('#tMax').value, pickMode: $('#tPick').value, includeStreamer: $('#tStreamer').checked, voteSec: $('#tSec').value, initialChoices: $('#tChoices').value, bestOf: $('#tBestOf').value, loserPick: $('#tLoser').checked, ctl: { viewer: $('#tCtlV').value, streamer: $('#tCtlS').value } });
+  document.querySelectorAll('[data-dirty]').forEach(i => delete i.dataset.dirty);
+}
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'fkMsg') { e.preventDefault(); $('[data-act=fake]').click(); } if (e.key === 'Enter' && e.target.id === 'tAdd') $('[data-act=addEntry]').click(); });
+// 다시 그려도 치던 글 · 커서 · 펼친 칸 유지
+function onData(j) {
+  const a = document.activeElement, id = a && a.id, typed = {};
+  document.querySelectorAll('input[id]:not([type=checkbox]):not([type=range]),select[id]').forEach(i => { if (i.dataset.dirty) typed[i.id] = i.value; });
+  const chk = {}; document.querySelectorAll('input[type=checkbox][id]').forEach(i => { if (i.dataset.dirty) chk[i.id] = i.checked; });
+  const sel = a && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
+  const od = [...document.querySelectorAll('details')].map(x => x.open);
+  render(j);
+  const ds = document.querySelectorAll('details'); if (od.length === ds.length) od.forEach((o, i) => { ds[i].open = o; });
+  for (const [k, v] of Object.entries(typed)) { const i = document.getElementById(k); if (i) { i.value = v; i.dataset.dirty = '1'; } }
+  for (const [k, v] of Object.entries(chk)) { const i = document.getElementById(k); if (i) { i.checked = v; i.dataset.dirty = '1'; } }
+  if (id) { const n = document.getElementById(id); if (n) { n.focus(); if (sel && n.setSelectionRange) try { n.setSelectionRange(sel[0], sel[1]); } catch {} } }
+}
+document.addEventListener('input', e => { if (e.target.id) e.target.dataset.dirty = '1'; });
+document.addEventListener('change', e => { if (e.target.id) e.target.dataset.dirty = '1'; });
+poll('/api/tour/poll', onData, err => { $('#conn').textContent = '⚠ ' + err; });
+</script></body></html>

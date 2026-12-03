@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>증강 능력 대전 · 내 증강</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
+<script src="/common.js"></script>
+<script src="/asks-ui.js"></script>
+<style>
+/* 시청자 개인 화면 — 휴대폰 우선. 즐기기용 게임과 같은 색 */
+:root{color-scheme:dark;--bg:#07080c;--panel:#12151d;--line:#262b38;--ink:#eef0f6;--sub:#9aa3b2;--gold:#f2c14e;--red:#c3283d;--blue:#2b5fd9}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR","Malgun Gothic",sans-serif;min-height:100vh}
+button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--line);background:#1a1e29;border-radius:12px;padding:12px 16px;min-height:48px;font-weight:700}
+button.go{background:var(--gold);color:#16110a;border-color:var(--gold)} button:disabled{opacity:.45}
+h1,h2,h3{font-family:"Black Han Sans",sans-serif;font-weight:400;margin:0;line-height:1.15}
+.top{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:#0a0c12;position:sticky;top:0;z-index:5}
+.logo{font-family:"Black Han Sans",sans-serif;color:var(--gold);font-size:18px;margin-right:auto}
+.who{font-size:14px;color:var(--sub)} .who b{color:var(--ink)}
+main{max-width:620px;margin:0 auto;padding:16px 14px 50px}
+.hero{border-radius:18px;padding:22px 18px;text-align:center;background:linear-gradient(102deg,#5e0f1b 0%,#24070d 48%,#08112b 52%,#0f2a6b 100%)}
+.hero h1{font-size:30px}.hero p{margin:6px 0 0;color:#dfe3ee;font-size:15px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:14px}
+.sub{color:var(--sub);font-size:14px}
+.code{font-family:"Black Han Sans",sans-serif;font-size:56px;letter-spacing:4px;color:var(--gold);text-align:center;margin:8px 0}
+.cmd{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;font-size:22px;font-weight:900}
+.cmd code{background:#0d1017;border:1px solid var(--line);border-radius:10px;padding:6px 14px;font-size:24px}
+.card{--tc:#888;position:relative;border:3px solid var(--tc);border-radius:16px;padding:14px 16px;background:linear-gradient(155deg,color-mix(in srgb,var(--tc) 32%,#0b0d12),#0b0d12 65%)}
+.card .t{display:flex;justify-content:space-between;font-weight:900;color:var(--tc);letter-spacing:2px;font-size:12px}.card .t span{color:var(--sub);letter-spacing:0}
+.card .n{font-family:"Black Han Sans",sans-serif;font-size:24px;margin:4px 0 6px;line-height:1.15}
+.card .e{font-size:15px}.card .m{font-size:12px;color:var(--sub);margin-top:8px;border-top:1px dashed #333a4a;padding-top:6px}
+.card.none{--tc:#444;color:var(--sub)}
+.pick{display:grid;gap:12px;margin-top:12px}
+.pick .opt{cursor:pointer;transition:transform .12s}.pick .opt:active{transform:scale(.98)}.pick .opt.sel{outline:3px solid var(--gold);outline-offset:3px}
+.timer{height:8px;border-radius:8px;background:#222838;overflow:hidden;margin-top:10px}.timer i{display:block;height:100%;background:linear-gradient(90deg,#f2c14e,#ff7a45)}
+.turn{border:3px solid var(--gold);box-shadow:0 0 30px rgba(242,193,78,.25)}
+.vs{display:grid;grid-template-columns:1fr;gap:10px;margin-top:10px}
+.tag{display:inline-block;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:700;background:#1f2430}
+#toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:#1a1e29;border:1px solid var(--gold);padding:10px 18px;border-radius:10px;opacity:0;transition:.2s;z-index:60;pointer-events:none}
+#toast.show{opacity:1;transform:translate(-50%,0)}#toast.bad{border-color:#ff6b6b}
+a{color:var(--sub)}
+</style></head>
+<body>
+<div class="top"><div class="logo">증강 능력 대전</div><span class="who" id="who"></span></div>
+<main id="app"><p class="sub">불러오는 중...</p></main>
+<script>
+const KIND = { initialPick: '내 증강을 골라 주세요', afterWin: '승리 축하해요! 하나를 골라 주세요', adopt: '너 입양 — 버림 더미에서 하나 고르기', loser: '패배 후 선택' };
+AsksUI.bind((id, value) => post('/api/me/action', { sid: SID, ask: { id, value } }).then(() => toast('입력했어요!')));
+let lastAskKey = null;
+let SID = null, V = null, sel = null, lastPickKey = null, banPickSel = [], lastBanKey = null, lastArrowKey = null, fateSel = [], lastFateKey = null;
+try { SID = localStorage.getItem('ar-pick-sid'); } catch {}
+function cardHTML(c, title) {
+  if (!c) return `<div class="card none"><div class="n">${esc(title || '증강 없음')}</div></div>`;
+  return `<div class="card" style="--tc:${c.color}"><div class="t">${title ? esc(title) + ' · ' : ''}${esc(c.tierName)}<span>${esc(c.timing)}</span></div><div class="n">${esc(c.name)}</div><div class="e">${esc(c.effect)}</div>${c.memo ? `<div class="m">${esc(c.memo)}</div>` : ''}</div>`;
+}
+function unboundHTML(code) {
+  return `<section class="hero"><h1>내 증강 고르기</h1><p>방송 채팅으로 본인 확인을 하면, 이 화면에서 몰래 카드를 고를 수 있어요.</p></section>
+    <div class="panel"><div class="sub" style="text-align:center">치지직 채팅에 아래처럼 입력하세요</div>
+      <div class="cmd" style="margin-top:10px"><code>!인증 ${esc(code)}</code><button data-act="copy" data-t="!인증 ${esc(code)}">복사</button></div>
+      <p class="sub" style="text-align:center;margin-top:12px">입력하면 자동으로 연결돼요. 이 번호는 이 화면에서만 보이니 다른 사람에게 알려 주지 마세요.</p></div>`;
+}
+function pickHTML(pk) {
+  const left = Math.max(0, pk.endsAt - Date.now()), secs = Math.ceil(left / 1000);
+  return `<div class="panel turn"><h2>🔔 ${KIND[pk.kind] || '골라 주세요'}</h2><div class="sub">남은 시간 <b id="secs">${secs}</b>초 · 시간이 지나면 랜덤으로 정해져요</div><div class="timer"><i id="tbar" style="width:100%"></i></div>
+    <div class="pick">${pk.options.map(o => `<div class="opt ${sel === o.k ? 'sel' : ''}" data-k="${esc(o.k)}">${o.card ? cardHTML(o.card, pk.kind === 'afterWin' ? o.label : `${o.n}번`) : `<div class="card none"><div class="n">${esc(o.label)}</div></div>`}</div>`).join('')}</div>
+    <button class="go" style="width:100%;margin-top:14px" data-act="confirm" ${sel ? '' : 'disabled'}>${sel ? '이걸로 정하기' : '카드를 눌러 고르세요'}</button>
+    <p class="sub" style="margin-top:8px">한 번 정하면 되돌릴 수 없어요. 상대와 스트리머에게는 공개 전까지 보이지 않아요.</p></div>`;
+}
+function matchHTML(m, v) {
+  if (!m) return '';
+  const revealed = m.status === 'revealed' || m.status === 'done';
+  return `<div class="panel"><h3>⚔️ ${esc(m.round)} · vs ${esc(m.opponent)}</h3>
+    <div class="sub">${revealed ? (m.winner ? (m.winner === 'me' ? '🏆 이겼어요!' : '아쉽게 졌어요') : '증강 공개! 경기를 시작하세요') : '상대 선택을 기다리는 중 · 다 고르면 방송에서 동시에 공개돼요'}</div>
+    <div class="vs">${cardHTML(m.mine, '내 증강')}${revealed ? cardHTML(m.theirs, `${m.opponent}의 증강`) : ''}</div>
+    ${arrowHTML(m)}${fateHTML(m)}${(m.asks || []).length ? `<div style="margin-top:10px">${AsksUI.html(m.asks)}</div>` : ''}
+    ${(m.bans || []).filter(b => !b.pending).map(b => `<div style="margin-top:10px;padding:10px 12px;border-radius:12px;background:#2a0f15;border:1px solid #5a1a24"><b>🚫 ${b.mine ? `내가 밴한 ${esc(m.opponent)}의 캐릭터` : '내가 쓸 수 없는 캐릭터 (상대의 밴)'}</b><div style="font-size:18px;font-weight:900;margin-top:4px">${b.blocked ? `${esc(b.blocked)} 효과로 발동할 수 없었습니다` : b.chars.map(c => esc(c.ko)).join(' · ') || '모두 해제됨'}</div>${b.released.length ? `<div class="sub">해제: ${b.released.map(c => esc(c.ko)).join(', ')}</div>` : ''}</div>`).join('')}
+    ${(m.bans || []).filter(b => b.pending && !b.mine).map(() => `<p class="sub" style="margin-top:8px">⏳ 상대가 내 캐릭터를 밴하는 중이에요. 정해지면 여기에 나와요.</p>`).join('')}
+    ${m.notes && m.notes.length ? `<div class="sub" style="margin-top:8px">${m.notes.map(n => '· ' + esc(n)).join('<br>')}</div>` : ''}</div>`;
+}
+function fateHTML(m) {
+  return (m.fates || []).map(f => {
+    if (f.stage === 'done' && f.chosen) return `<div style="margin-top:10px;padding:12px;border-radius:12px;background:#0f1f45;border:1px solid #2b4f9e"><b>🎯 운명 지정</b><div style="font-size:18px;font-weight:900;margin-top:4px">${f.onMe ? `이번 대진 내내 <span style="color:var(--gold)">${esc(f.chosen.ko)}</span>(으)로 플레이해야 해요` : `${esc(m.opponent)} 님은 이번 대진 내내 ${esc(f.chosen.ko)} 사용`}</div><div class="sub">후보: ${f.candidates.map(c => esc(c.ko)).join(', ')}</div></div>`;
+    if (f.stage === 'submit' && !f.onMe) return `<p class="sub" style="margin-top:8px">🎯 ${esc(m.opponent)} 님이 운명 지정 후보 3개를 몰래 내는 중이에요...</p>`;
+    if (f.stage === 'pick' && !f.mine) return `<p class="sub" style="margin-top:8px">🎯 내가 낸 후보(${f.candidates.map(c => esc(c.ko)).join(', ')}) 중에서 ${esc(m.opponent)} 님이 고르는 중이에요...</p>`;
+    return '';
+  }).join('');
+}
+function fateSubmitHTML(fs, opp) {
+  const left = Math.max(0, fs.endsAt - Date.now());
+  return `<div class="panel turn"><h2>🎯 운명 지정 — 후보 ${fs.n}개 내기</h2><div class="sub">${esc(opp)} 님의 운명 지정! 내가 쓸 캐릭터 후보 ${fs.n}개를 몰래 내면, ${esc(opp)} 님이 그중 하나를 골라 이번 대진 내내 그 캐릭터를 써야 해요. 남은 시간 <b id="fsecs">${Math.ceil(left / 1000)}</b>초 (지나면 랜덤)</div>
+    <div class="timer"><i id="fbar" style="width:100%"></i></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">${fs.chars.map(c => `<button data-act="fateChar" data-id="${esc(c.id)}" style="min-height:42px;padding:6px 12px;${fateSel.includes(c.id) ? 'background:var(--blue);border-color:var(--blue)' : ''}">${esc(c.ko)}</button>`).join('')}</div>
+    <button class="go" style="width:100%;margin-top:14px" data-act="fateGo" ${fateSel.length === fs.n ? '' : 'disabled'}>후보 제출 (${fateSel.length}/${fs.n})</button>
+    <p class="sub" style="margin-top:8px">밴된 캐릭터는 목록에 없어요. 제출하면 상대가 바로 후보를 보고 골라요.</p></div>`;
+}
+function fatePickHTML(fp, opp) {
+  const left = Math.max(0, fp.endsAt - Date.now());
+  return `<div class="panel turn" style="text-align:center"><h2>🎯 운명 지정 — 상대 캐릭터 고르기</h2><p class="sub" style="margin:6px 0">${esc(opp)} 님이 낸 후보예요. 고른 캐릭터를 ${esc(opp)} 님이 이번 대진 내내 써야 해요.</p>
+    <div class="sub">남은 시간 <b id="fpsecs">${Math.ceil(left / 1000)}</b>초 (지나면 랜덤)</div>
+    <div style="display:grid;gap:10px;margin-top:12px">${fp.candidates.map(c => `<button class="go" style="min-height:64px;font-size:24px;font-family:'Black Han Sans',sans-serif" data-act="fatePickGo" data-id="${esc(c.id)}">${esc(c.ko)}</button>`).join('')}</div></div>`;
+}
+function arrowHTML(m) {
+  return (m.arrows || []).filter(a => !a.pending).map(a => `<div style="margin-top:10px;padding:12px;border-radius:12px;background:#2b2410;border:1px solid #6b5418;text-align:center"><b>🪙 운명의 화살</b><div style="font-size:15px;margin-top:4px">${a.mine ? '내가' : '상대가'} <b>${esc(a.call)}</b> 선택 → 결과 <b>${esc(a.result)}</b></div><div style="font-family:'Black Han Sans',sans-serif;font-size:28px;margin-top:4px;color:${a.winnerIsMe ? 'var(--gold)' : '#ff9aa6'}">${a.winnerIsMe ? '🏆 대진 승리!' : '대진 패배'}</div></div>`).join('')
+    + (m.arrows || []).filter(a => a.pending && !a.mine).map(() => `<p class="sub" style="margin-top:8px">🪙 상대가 운명의 화살 동전 면을 고르는 중이에요...</p>`).join('');
+}
+function arrowPickHTML(ap) {
+  const left = Math.max(0, ap.endsAt - Date.now());
+  return `<div class="panel turn" style="text-align:center"><h2>🪙 운명의 화살</h2><p class="sub" style="margin:6px 0">동전 면을 고르세요. 고르는 순간 방송에서 동전을 던져요.<br>내가 고른 면이 나오면 <b>대진 승리</b>, 아니면 <b>대진 패배</b>!</p>
+    <div class="sub">남은 시간 <b id="asecs">${Math.ceil(left / 1000)}</b>초 (지나면 랜덤)</div><div class="timer"><i id="abar" style="width:100%"></i></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px"><button class="go" style="min-height:90px;font-size:34px;font-family:'Black Han Sans',sans-serif" data-act="coin" data-c="앞">앞</button><button class="go" style="min-height:90px;font-size:34px;font-family:'Black Han Sans',sans-serif" data-act="coin" data-c="뒤">뒤</button></div></div>`;
+}
+function banPickHTML(bp, opp) {
+  const left = Math.max(0, bp.endsAt - Date.now());
+  return `<div class="panel turn"><h2>🚫 캐릭터 밴 — ${bp.n}개 고르기</h2><div class="sub">${esc(opp)} 님이 이번 대진에서 쓸 수 없는 캐릭터를 골라요 · 남은 시간 <b id="bsecs">${Math.ceil(left / 1000)}</b>초 (지나면 랜덤)</div>
+    <div class="timer"><i id="bbar" style="width:100%"></i></div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">${bp.chars.map(c => `<button data-act="banChar" data-id="${esc(c.id)}" style="min-height:42px;padding:6px 12px;${banPickSel.includes(c.id) ? 'background:var(--red);border-color:var(--red)' : ''}">${esc(c.ko)}</button>`).join('')}</div>
+    <button class="go" style="width:100%;margin-top:14px" data-act="banGo" ${banPickSel.length === bp.n ? '' : 'disabled'}>밴 확정 (${banPickSel.length}/${bp.n})</button>
+    <p class="sub" style="margin-top:8px">확정하면 방송과 상대 화면에 바로 공개돼요.</p></div>`;
+}
+function boundHTML(v) {
+  if (v.role === 'none') {
+    let t;
+    if (v.mode === 'tour') t = v.status === 'signup' ? '미니 토너먼트 참가 접수 중이에요! 채팅에 <b>!참가</b>를 입력하세요.' : v.champion ? `토너먼트가 끝났어요. 우승: <b>${esc(v.champion)}</b>` : '이번 토너먼트에는 참가하지 않았어요. 방송에서 같이 구경해요!';
+    else t = v.oppMode === 'queue' ? '도전하려면 채팅에 <b>!참가</b>를 입력하세요. 차례가 오면 여기서 카드를 골라요.' : '지금은 참가 중이 아니에요.';
+    return `<div class="panel"><p style="margin:0">${t}</p></div>`;
+  }
+  if (v.role === 'queue') return `<div class="panel"><h3>⏳ 도전자 줄 ${v.pos}번째</h3><p class="sub">전체 ${v.count}명 · 차례가 오면 이 화면에 카드 후보가 나와요. 화면을 켜 두세요!</p></div>`;
+  if (v.role === 'entry') return `<div class="panel"><h3>✅ 참가 접수 완료 (${v.pos}번째)</h3><p class="sub">${v.count}명 접수 · 최대 ${v.max}명 (넘치면 스트리머 설정대로 뽑아요). 내 경기 차례가 오면 이 화면에서 고릅니다.</p></div>`;
+  let h = '';
+  if (v.isChampion) h += `<div class="panel turn" style="text-align:center"><h1 style="font-size:34px;color:var(--gold)">🏆 우승!</h1><p>축하해요!</p></div>`;
+  else if (v.status === 'eliminated') h += `<div class="panel"><h3>탈락했어요</h3><p class="sub">수고했어요! 남은 경기를 같이 구경해요 🙌</p></div>`;
+  if (v.pick) h += pickHTML(v.pick);
+  if (v.match && v.match.arrowPick) h += arrowPickHTML(v.match.arrowPick);
+  if (v.match && v.match.fateSubmit) h += fateSubmitHTML(v.match.fateSubmit, v.match.opponent);
+  if (v.match && v.match.fatePick) h += fatePickHTML(v.match.fatePick, v.match.opponent);
+  if (v.match && v.match.banPick) h += banPickHTML(v.match.banPick, v.match.opponent);
+  if (v.match) h += matchHTML(v.match, v);
+  else if (!v.pick) h += `<div class="panel"><h3>내 증강</h3><div style="margin-top:8px">${cardHTML(v.card, v.card ? '' : '아직 없음')}</div>${v.waiting ? `<p class="sub">⏳ ${esc(v.waiting)}</p>` : ''}</div>`;
+  return h;
+}
+function render() {
+  if (!V) return;
+  if (!V.bound) { $('#who').textContent = ''; $('#app').innerHTML = unboundHTML(V.code); return; }
+  $('#who').innerHTML = `<b>${esc(V.name)}</b> 님 · <a href="#" data-act="reset">내가 아니에요</a>`;
+  const v = V.view;
+  $('#app').innerHTML = `<section class="hero"><h1>${esc(v.title)}</h1><p>${v.mode === 'tour' ? '미니 토너먼트' : `vs ${esc(v.streamer)}`}</p></section>` + boundHTML(v);
+}
+function onData(j) {
+  const pk = j.bound && j.view && j.view.pick;
+  if (pk && pk.key !== lastPickKey) { lastPickKey = pk.key; sel = null; try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {} document.title = '🔔 내 차례! · 증강 능력 대전'; }
+  const bp = j.bound && j.view && j.view.match && j.view.match.banPick;
+  const ak = j.bound && j.view && j.view.match && (j.view.match.asks || []).map(a => a.id).join();
+  if (ak && ak !== lastAskKey) { try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {} document.title = '✍ 입력할 차례! · 증강 능력 대전'; }
+  lastAskKey = ak || null;
+  const fk = j.bound && j.view && j.view.match && (j.view.match.fateSubmit || j.view.match.fatePick);
+  if (fk && fk.endsAt !== lastFateKey) { lastFateKey = fk.endsAt; fateSel = []; try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {} document.title = '🔔 운명 지정! · 증강 능력 대전'; }
+  const apk = j.bound && j.view && j.view.match && j.view.match.arrowPick;
+  if (apk && apk.endsAt !== lastArrowKey) { lastArrowKey = apk.endsAt; try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {} document.title = '🔔 운명의 화살! · 증강 능력 대전'; }
+  if (bp && bp.endsAt !== lastBanKey) { lastBanKey = bp.endsAt; banPickSel = []; try { navigator.vibrate && navigator.vibrate([120, 60, 120]); } catch {} document.title = '🔔 캐릭터 밴! · 증강 능력 대전'; }
+  if (!pk && !bp && !apk && !fk) { document.title = '증강 능력 대전 · 내 증강'; if (lastPickKey) lastPickKey = null; }
+  V = j; render();
+}
+setInterval(() => {
+  const bp = V && V.bound && V.view && V.view.match && V.view.match.banPick;
+  const fsx = V && V.bound && V.view && V.view.match && (V.view.match.fateSubmit || V.view.match.fatePick);
+  if (fsx) { const l = Math.max(0, fsx.endsAt - Date.now()); for (const id of ['#fsecs', '#fpsecs']) { const e2 = $(id); if (e2) e2.textContent = Math.ceil(l / 1000); } const fb = $('#fbar'); if (fb) fb.style.width = Math.min(100, l / (fsx.total || 60000) * 100) + '%'; }
+  const ap = V && V.bound && V.view && V.view.match && V.view.match.arrowPick;
+  if (ap) { const l = Math.max(0, ap.endsAt - Date.now()); const s = $('#asecs'), b = $('#abar'); if (s) s.textContent = Math.ceil(l / 1000); if (b) b.style.width = Math.min(100, l / (ap.total || 60000) * 100) + '%'; }
+  if (bp) { const l = Math.max(0, bp.endsAt - Date.now()); const s = $('#bsecs'), b = $('#bbar'); if (s) s.textContent = Math.ceil(l / 1000); if (b) b.style.width = Math.min(100, l / (bp.total || 60000) * 100) + '%'; }
+  const pk = V && V.bound && V.view && V.view.pick; if (!pk) return;
+  const left = Math.max(0, pk.endsAt - Date.now());
+  const s = $('#secs'), b = $('#tbar'); if (s) s.textContent = Math.ceil(left / 1000); if (b) b.style.width = Math.min(100, left / (pk.total || 60000) * 100) + '%';
+}, 250);
+document.addEventListener('click', e => {
+  const opt = e.target.closest('.opt');
+  if (opt) { sel = opt.dataset.k; render(); return; }
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  e.preventDefault();
+  const a = b.dataset.act;
+  if (a === 'copy') copyText(b.dataset.t);
+  if (a === 'fateChar') { const id = b.dataset.id, i = fateSel.indexOf(id); if (i >= 0) fateSel.splice(i, 1); else if (fateSel.length < 3) fateSel.push(id); else toast('3개까지 고를 수 있어요', true); render(); return; }
+  if (a === 'fateGo') { b.disabled = true; post('/api/me/action', { sid: SID, fateIds: fateSel }).then(() => toast('후보를 냈어요!')).catch(err => { toast(err.message, true); b.disabled = false; }); return; }
+  if (a === 'fatePickGo') { if (!confirm(`${b.textContent.trim()}(으)로 정할까요?`)) return; document.querySelectorAll('[data-act=fatePickGo]').forEach(x => x.disabled = true); post('/api/me/action', { sid: SID, fateId: b.dataset.id }).then(() => toast('정했어요!')).catch(err => { toast(err.message, true); document.querySelectorAll('[data-act=fatePickGo]').forEach(x => x.disabled = false); }); return; }
+  if (a === 'coin') { if (!confirm(`"${b.dataset.c}"(으)로 정할까요? 바로 동전을 던져요.`)) return; document.querySelectorAll('[data-act=coin]').forEach(x => x.disabled = true); post('/api/me/action', { sid: SID, coin: b.dataset.c }).then(() => toast('동전을 던졌어요!')).catch(err => { toast(err.message, true); document.querySelectorAll('[data-act=coin]').forEach(x => x.disabled = false); }); return; }
+  if (a === 'banChar') { const bp = V.view.match.banPick, id = b.dataset.id, i = banPickSel.indexOf(id); if (i >= 0) banPickSel.splice(i, 1); else if (banPickSel.length < bp.n) banPickSel.push(id); else toast(`${bp.n}개까지 고를 수 있어요`, true); render(); return; }
+  if (a === 'banGo') { b.disabled = true; post('/api/me/action', { sid: SID, ban: banPickSel }).then(() => toast('밴을 정했어요!')).catch(err => { toast(err.message, true); b.disabled = false; }); return; }
+  if (a === 'confirm' && sel) { const pk = V.view.pick; b.disabled = true; post('/api/me/action', { sid: SID, key: pk.key, k: sel }).then(() => toast('정했어요!')).catch(err => { toast(err.message, true); b.disabled = false; }); }
+  if (a === 'reset' && confirm('다른 이름으로 다시 인증할까요?')) post('/api/me/reset', { sid: SID }).catch(err => toast(err.message, true));
+});
+(async function start() {
+  try {
+    const r = await post('/api/me/hello', { sid: SID });
+    SID = r.sid; try { localStorage.setItem('ar-pick-sid', SID); } catch {}
+  } catch (e) { $('#app').innerHTML = `<div class="panel">${esc(e.message)}</div>`; return; }
+  poll('/api/me/poll?sid=' + encodeURIComponent(SID), onData, err => {
+    if (/세션/.test(err)) { try { localStorage.removeItem('ar-pick-sid'); } catch {} location.reload(); }
+  });
+})();
+</script></body></html>
