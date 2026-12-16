@@ -3,12 +3,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;700;900&display=swap" rel="stylesheet">
-<script src="/common.js"></script><script src="/asks-ui.js"></script>
+<script src="/common.js"></script><script src="/skin-picker.js"></script><script src="/asks-ui.js"></script>
 <script src="/host-common.js"></script>
 <link rel="stylesheet" href="/host.css"></head>
 <body>
 <div class="top"><div class="logo">증강 능력 대전 · 시청자 참여</div><nav class="row" id="nav"></nav><span id="chzBadge" class="badge"></span><span class="sub" id="conn"></span></div>
 <main id="app"><p class="sub">불러오는 중...</p></main>
+<main style="padding-top:0"><div class="panel" id="skinPick"></div></main>
 <script>
 let V = null, hideOpp = localStorage.getItem('ar-hideOpp') !== '0';
 const act = (type, body) => post('/api/action', { type, ...(body || {}) });
@@ -230,4 +231,5 @@ function onData(j) {
 }
 document.addEventListener('input', e => { if (e.target.id) e.target.dataset.dirty = '1'; });
 poll('/api/poll', onData, err => { $('#conn').textContent = '⚠ ' + err; });
+SkinPicker.mount(document.getElementById('skinPick'), '/api/action');   // 게임 중 점수판 스킨 (1:1 · 미니 토너먼트 · 스트리머 대전 공통)
 </script></body></html>

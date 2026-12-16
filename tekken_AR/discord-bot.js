@@ -20,7 +20,7 @@ const chName = s => ('증강-' + String(s)).toLowerCase().replace(/[\s_]+/g, '-'
 
 function createBot(ctx) {
   const CONFIG_FILE = path.join(ctx.root, 'discord-config.json');
-  let cfg = { enabled: true, guildId: '', categoryId: '', staffRoleId: '', publicChannelId: '' };
+  let cfg = { enabled: true, guildId: '', categoryId: '', staffRoleId: '', publicChannelId: '', revealChannelId: '' };   // publicChannelId = #경기결과 (결과만), revealChannelId = 증강 공개 기록 (선택, ADR 0016)
   try { const f = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); delete f.token; cfg = { ...cfg, ...f }; } catch {}
   const token = () => process.env.DISCORD_BOT_TOKEN || '';
   const st = { status: 'off', message: '', botUser: null, problems: [] };
@@ -108,7 +108,11 @@ function createBot(ctx) {
     if (!cat) problems.push('카테고리 ID에 해당하는 카테고리가 없습니다.');
     else if (cat.type !== 4) problems.push(`카테고리 ID가 "${cat.name}" 채널의 ID입니다. 카테고리 ID를 넣어 주세요.`);
     else { const l = lack(permsIn(cat), ['VIEW', 'MANAGE_CH', 'MANAGE_ROLES', 'SEND', 'EMBED', 'HISTORY']); if (l.length) problems.push(`"${cat.name}" 카테고리에서 봇에게 없는 권한: ${l.join(', ')}`); }
-    if (isId(cfg.publicChannelId)) { const pc = chans.find(c => c.id === cfg.publicChannelId); if (!pc) problems.push('공개 채널 ID에 해당하는 채널이 없습니다.'); else { const l = lack(permsIn(pc), ['VIEW', 'SEND', 'EMBED']); if (l.length) problems.push(`#${pc.name} (공개 채널)에서 봇에게 없는 권한: ${l.join(', ')}`); } }
+    for (const [k, label] of [['publicChannelId', '경기 결과 채널'], ['revealChannelId', '증강 공개 채널']]) {
+      if (!isId(cfg[k])) continue;
+      const pc = chans.find(c => c.id === cfg[k]); if (!pc) { problems.push(`${label} ID에 해당하는 채널이 없습니다.`); continue; }
+      const l = lack(permsIn(pc), ['VIEW', 'SEND', 'EMBED']); if (l.length) problems.push(`#${pc.name} (${label})에서 봇에게 없는 권한: ${l.join(', ')}`);
+    }
     if (!roles.some(r => r.id === cfg.staffRoleId)) problems.push('운영진 역할 ID에 해당하는 역할이 없습니다.');
     if (cat && cat.type === 4) { const n = chans.filter(c => c.parent_id === cat.id).length; if (n >= 45) problems.push(`카테고리 채널이 ${n}개입니다. 디스코드 카테고리는 최대 50개라 선수가 많으면 카테고리를 하나 더 써야 합니다.`); }
     return problems;
@@ -162,14 +166,13 @@ function createBot(ctx) {
         dirty = true;
       }
     }
-    // 공개 채널 알림
-    if (isId(cfg.publicChannelId)) {
-      for (const a of S.announce.filter(x => !x.sent)) {
-        const body = ctx.renderAnnounce(a);
-        if (body) { try { await post(cfg.publicChannelId, body); } catch (e) { console.log('  ✖ 공개 채널 알림 실패:', e.message); break; } }
-        a.sent = true; dirty = true;
-      }
-    } else S.announce.forEach(a => { if (!a.sent) { a.sent = true; dirty = true; } });
+    // 공개 채널 알림: 경기 결과 → #경기결과(publicChannelId), 증강 공개 → 증강 공개 채널(revealChannelId, 비워 두면 안 보냄)
+    for (const a of S.announce.filter(x => !x.sent)) {
+      const cid = a.type === 'result' ? cfg.publicChannelId : a.type === 'reveal' ? cfg.revealChannelId : '';
+      const body = isId(cid) ? ctx.renderAnnounce(a) : null;
+      if (body) { try { await post(cid, body); } catch (e) { console.log('  ✖ 공개 채널 알림 실패:', e.message); break; } }
+      a.sent = true; dirty = true;
+    }
     if (dirty) ctx.save();
   }
 
@@ -203,7 +206,7 @@ function createBot(ctx) {
 
   function setConfig(p) {
     const next = { ...cfg };
-    for (const k of ['guildId', 'categoryId', 'staffRoleId', 'publicChannelId']) if (p[k] !== undefined) { const v = String(p[k]).trim(); if (v && !isId(v)) throw new Error(`ID 형식이 아닙니다: ${v}`); next[k] = v; }
+    for (const k of ['guildId', 'categoryId', 'staffRoleId', 'publicChannelId', 'revealChannelId']) if (p[k] !== undefined) { const v = String(p[k]).trim(); if (v && !isId(v)) throw new Error(`ID 형식이 아닙니다: ${v}`); next[k] = v; }
     if (p.enabled !== undefined) next.enabled = !!p.enabled;
     cfg = next; fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
     stop(); start();

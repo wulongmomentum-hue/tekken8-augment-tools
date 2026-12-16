@@ -112,7 +112,11 @@ function createBot(ctx) {
     if (d.type !== 3) return;
     const id = (d.data && d.data.custom_id) || '';
     if (!id.startsWith('ap:')) return;
-    if (d.guild_id && d.guild_id !== cfg.guildId) return;
+    if (d.guild_id && d.guild_id !== cfg.guildId) {   // 설정한 서버가 아닌 곳의 게시판 버튼: 조용히 무시하면 "응답하지 않았어요"만 떠서 이유를 알려 줌
+      console.log(`  ⚠ 다른 서버(${d.guild_id})에서 파티 버튼이 눌렸어요. 방장 화면의 서버 ID(${cfg.guildId || '미설정'})를 확인하세요.`);
+      await api('POST', `/interactions/${d.id}/${d.token}/callback`, { type: 4, data: { flags: 64, content: '⚠ 이 서버는 파티 프로그램에 설정된 서버가 아니에요. 방장에게 "서버 ID 설정을 확인해 달라"고 알려 주세요.' } }).catch(() => {});
+      return;
+    }
     const u = (d.member && d.member.user) || d.user || {};
     const name = (d.member && d.member.nick) || u.global_name || u.username || '참가자';
     let r;
@@ -142,7 +146,13 @@ function createBot(ctx) {
   }
   const publicConfig = () => ({ ...cfg, tokenSet: !!token() });
   const recheck = async () => { if (st.status === 'ready') { st.problems = await checkSetup().catch(e => ['권한 점검 실패: ' + e.message]); ctx.changed(); } return st.problems || []; };
-  return { start, stop, kick, setConfig, publicConfig, recheck, status: () => ({ ...st }) };
+  // 채널이 어느 서버에 있는지 (파티 열 때 확인용). 봇이 연결 전이면 확인을 건너뜀
+  async function channelGuild(cid) {
+    if (st.status !== 'ready') return {};
+    try { const c = await api('GET', `/channels/${cid}`); return { guildId: c.guild_id || null }; }
+    catch (e) { return { error: e.status === 404 || e.code === 10003 ? '그 채널 ID를 찾을 수 없어요. 채널 우클릭 → 채널 ID 복사로 다시 넣어 주세요.' : e.status === 403 || e.code === 50001 ? '봇이 그 채널을 볼 수 없어요. 채널 권한에서 봇에게 "채널 보기"를 허용해 주세요.' : '채널 확인 실패: ' + e.message }; }
+  }
+  return { start, stop, kick, setConfig, publicConfig, recheck, channelGuild, status: () => ({ ...st }) };
 }
 
 module.exports = { createBot, isId };

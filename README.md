@@ -3,11 +3,15 @@
 철권8에 **증강(오그먼트) 카드** 규칙을 얹어 즐기는 "증강 능력 대전"용 프로그램 3개입니다.
 선수(또는 시청자)가 랜덤 증강 카드를 고르고, 대진이 정해지면 서로의 카드를 공개해 OBS 화면에 VS 연출로 띄웁니다.
 
+> 📘 **[증강 철권 매뉴얼](증강-철권-매뉴얼.md)** — 규칙 · 세 프로그램 사용법을 사진과 함께 한 문서로
+>
+> 🔰 **처음이라면 [처음 시작하기](처음-시작하기.md)부터** — Node.js 설치, 받기, 디스코드 봇 만들기 · 초대, 토큰 넣기, OBS까지 순서대로 있어요.
+
 | 폴더 | 무엇 | 상태 | 매뉴얼 |
 |---|---|---|---|
 | [`tekken_AR_stream`](tekken_AR_stream) | **치지직 방송 시청자 참여** — 채팅 투표 · 도전자 줄서기 · 미니 토너먼트 · 스트리머 대전 | ✅ 방송에서 검증함 | [조작 매뉴얼](tekken_AR_stream/docs/manual/MANUAL.md) |
-| [`tekken_AR`](tekken_AR) | **대회 운영** — Tonamel 대진 + 디스코드 개인 채널 + OBS 오버레이 | ⚠ 미완성 · 참고용 | [조작 매뉴얼](tekken_AR/docs/manual/MANUAL.md) |
-| [`tekken_AR_party`](tekken_AR_party) | **디스코드 파티 모드** — 채널에서 버튼으로 참가하는 즉석 토너먼트 | ⚠ 미완성 · 참고용 | [조작 매뉴얼](tekken_AR_party/docs/manual/MANUAL.md) |
+| [`tekken_AR`](tekken_AR) | **대회 운영** — Tonamel 대진 + 디스코드 개인 채널 + OBS 오버레이 + 휴식 · 기프티콘 화면 | ✅ 디스코드에서 시험 운영함 | [조작 매뉴얼](tekken_AR/docs/manual/MANUAL.md) |
+| [`tekken_AR_party`](tekken_AR_party) | **디스코드 파티 모드** — 채널에서 버튼으로 참가하는 즉석 토너먼트 (3판 2선승 · 3·4위전) | ✅ 디스코드에서 시험 운영함 | [조작 매뉴얼](tekken_AR_party/docs/manual/MANUAL.md) |
 
 ![시청자 참여 — VS 공개 화면](tekken_AR_stream/docs/manual/img/04-reveal-overlay.jpg)
 
@@ -23,7 +27,7 @@
 - 시청자 참여(`tekken_AR_stream`)는 토큰이 필요 없습니다.
 
 ## 저장소에 들어 있지 않은 것
-- **게임 중 점수판 그림**: YMSB(© YM, Twitter @YmBlaze) 철권 8 스킨 02의 그림을 쓰는데, 제작자의 것이라 넣지 않았어요. 없으면 점수판만 꺼지고 나머지는 동작합니다. 쓰는 방법은 각 폴더의 `public/skins/ymsb02/README.md`.
+- **직접 넣은 점수판 스킨 그림**: 게임 중 점수판은 그림 없이 그리는 기본 디자인("사선 패널")이 들어 있고, 내 PNG 스킨을 `public/skins/폴더이름/`에 넣어 바꿀 수 있어요(각 폴더의 `public/skins/README.md`). YMSB(© YM) 같은 다른 사람의 스킨 그림은 저장소에 넣지 않아요.
 - **`cloudflared.exe`**: 온라인 주소(휴대폰 카드 선택 · 개인 화면 링크)에 필요해요. [Cloudflare](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)에서 받아 해당 폴더에 넣으세요.
 - 실행 중 생기는 진행 기록 파일(`*.json` 상태 파일)과 안 쓰는 파일 보관 폴더(`unused/`).
 

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><title>증강 대회 운영</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="/style.css"><script src="/common.js"></script><script src="/asks-ui.js"></script>
+<link rel="stylesheet" href="/style.css"><script src="/common.js"></script><script src="/skin-picker.js"></script><script src="/asks-ui.js"></script>
 <style>
   .pl td { font-size: 13px; } .pl .card.mini { display: inline-block; }
   .match { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px; }
@@ -72,20 +72,19 @@
     <!-- ⑥ OBS -->
     <div class="panel">
       <h2>⑥ OBS 오버레이</h2>
-      <div class="sub">OBS → 소스 추가 → 브라우저 → 아래 주소, 너비 1920 · 높이 1080. 셋 다 ③에서 📺로 고른 대진을 보여줍니다.</div>
+      <div class="sub">OBS → 소스 추가 → 브라우저 → 아래 주소, 너비 1920 · 높이 1080. 둘 다 ③에서 📺로 고른 대진을 보여줍니다.</div>
       <table style="margin:6px 0">
-        <tr><td><b>대진 공개 (배경 있음)</b><br><span class="sub">경기 시작 전 장면. 등장·퇴장 연출</span></td><td><code>/overlay-vs.html</code></td><td><button class="small" data-ov="overlay-vs.html">복사</button></td></tr>
+        <tr><td><b>VS 화면 → 게임 중 화면</b><br><span class="sub">경기 전 VS 연출, 🎮 게임 시작을 누르면 같은 소스가 게임 중 띠 + 점수판으로</span></td><td><code>/overlay-vs.html</code></td><td><button class="small" data-ov="overlay-vs.html">복사</button></td></tr>
         <tr><td><b>대진 공개 (투명)</b><br><span class="sub">게임 화면 위에 얹는 버전</span></td><td><code>/overlay.html</code></td><td><button class="small" data-ov="overlay.html">복사</button></td></tr>
-        <tr><td><b>경기 중 표시 (투명)</b><br><span class="sub">체력바 아래 작은 증강 띠</span></td><td><code>/overlay-ingame.html</code></td><td><button class="small" data-ov="overlay-ingame.html">복사</button></td></tr>
       </table>
       <div class="row"><span>표시</span>
         <select id="ovMode"><option value="match">📺 방송 대진</option><option value="hidden">숨김 (퇴장 연출)</option></select>
         <label><input type="checkbox" id="ovEffect"> 효과 문구 표시</label>
 </div>
-      <div class="row"><span>경기 중 표시</span><span id="igState" class="badge"></span>
-        <button class="small primary" data-act="igShow">🎮 보이기</button><button class="small" data-act="igHide">숨기기</button>
-        <label class="sub">자동 숨김 <input type="number" id="igAuto" min="0" max="600" style="width:56px">초 (0 = 계속 표시)</label><button class="small" id="igAutoSave">저장</button></div>
-      <div class="sub">경기 중 표시는 📺 대진이 "공개됨 · 경기 중"일 때만 나옵니다. ③의 방송 중 대진에도 같은 버튼이 있어요.</div>
+      <div class="row"><span>VS ↔ 게임 중</span><span id="igState" class="badge"></span>
+        <button class="small primary" data-act="igShow">🎮 게임 시작</button><button class="small" data-act="igHide">↩ VS 화면으로</button></div>
+      <div class="sub">게임 중 화면(증강 띠 + 점수판)은 📺 대진이 공개된 뒤에만 나와요. 결과를 넣거나 📺 대진을 바꾸면 VS 화면으로 돌아가요. ③의 방송 중 대진에도 같은 버튼이 있어요.</div>
+      <div id="skinPick" style="margin:10px 0"></div>
       <div class="row"><span>공개 연출</span>
         <select id="ovAnim"><option value="gacha">✨ 등급 빛기둥</option><option value="clash">💥 양쪽에서 충돌</option><option value="flip">🃏 카드 뒤집기</option></select>
         <button id="ovReplay" class="small">▶ 등장 연출 다시 재생</button></div>
@@ -95,6 +94,29 @@
       <div class="row"><span class="sub" id="ovNow"></span></div>
     </div>
 
+    <!-- 휴식 · 이벤트 -->
+    <div class="panel">
+      <h2>☕ 휴식 · 기프티콘 이벤트</h2>
+      <div class="sub">켜면 VS 화면 소스(<code>/overlay-vs.html</code>)가 그대로 휴식 화면으로 바뀌어요. 시간이 다 되면 "곧 경기가 시작됩니다"로 바뀌고, <b>휴식 끝</b>을 눌러야 원래 화면으로 돌아와요. 휴식 화면만 따로 쓰려면 <code>/overlay-vs.html?only=break</code></div>
+      <div class="row"><span>휴식</span><span id="brkState" class="badge"></span>
+        <input type="number" id="brkMin" min="0" max="180" value="10" style="width:64px">분 <span class="sub">(0 = 시간 표시 없음)</span>
+        <button class="small primary" id="brkStart">☕ 휴식 시작</button><button class="small" data-brk="1">+1분</button><button class="small" data-brk="5">+5분</button><button class="small" data-brk="-1">−1분</button><button class="small danger" id="brkEnd">휴식 끝</button></div>
+      <div class="row"><span>화면</span><button class="small" id="brkRest">☕ 휴식 화면</button><button class="small" id="brkGift">🎁 선물 뽑기 화면</button>
+        <span class="sub">선물 뽑기 화면 = 가운데가 비고 위에 제목 + 타이머만. OBS에서 이 소스 <b>아래</b>에 둔 PlaySquad 화면이 보여요.</span></div>
+      <div class="row"><input id="brkTitle" placeholder="제목 (예: 휴식 시간 · 16강 끝!)" style="width:260px"><input id="brkMsg" placeholder="안내 문구 (예: 잠시 후 8강이 시작됩니다)" style="width:380px">
+        <label><input type="checkbox" id="brkNext" checked> 다음 경기 표시</label><button class="small" id="brkTextSave">글 저장</button></div>
+      <details style="margin-top:8px" id="evBox"><summary>🎁 기프티콘 지급 안내 (휴식 화면 아래쪽 · 지급은 PlaySquad 역조공)</summary>
+        <div class="row"><label><input type="checkbox" id="evOn"> 휴식 화면에 표시</label>
+          <input id="evTitle" placeholder="제목 (예: 🎁 기프티콘 이벤트)" style="width:240px"><input id="evPrize" placeholder="상품 (예: 커피 기프티콘)" style="width:260px"></div>
+        <div class="row" style="align-items:flex-start"><textarea id="evHow" rows="4" style="width:640px" placeholder="지급 방법 안내 — 줄바꿈 그대로 나와요&#10;예) PlaySquad 역조공으로 지급해요&#10;채팅에 !참여 → 휴식 끝나기 전에 추첨"></textarea>
+          <button class="small" id="evSave">저장</button></div>
+      </details>
+      <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid #2a2f3a"><b>🎁 받는 법 띠</b><span class="sub">선물 뽑기 화면 아래쪽 · PlaySquad 추첨이 끝나고 받기 주소가 나오면</span></div>
+      <div class="row"><input id="clUrl" placeholder="받기 주소 붙여 넣기 (예: https://pls.gg/g/555)" style="width:340px"><button class="small primary" id="clShow">📣 띄우기</button><button class="small" id="clHide">내리기</button><span id="clState" class="badge"></span></div>
+      <div class="row"><input id="clSteps" placeholder="받는 순서" style="width:460px"><input id="clNote" placeholder="아래 작은 글씨 (예: 당첨된 분만 받을 수 있어요)" style="width:300px"><button class="small" id="clSave">글 저장</button></div>
+      <div class="sub">띄우기를 누르면 주소가 저장되고, 화면이 <b>선물 뽑기 화면</b>으로 바뀌면서 주소 + QR 띠가 올라와요. 휴식을 끝내면 띠는 내려가요 (주소는 남아 있어서 다음 이벤트 때 바꿔 넣으면 돼요).</div>
+    </div>
+
     <!-- ⑦ 디스코드 -->
     <div class="panel full">
       <h2>⑦ 디스코드 봇 <span id="botState" class="badge"></span></h2>
@@ -102,7 +124,7 @@
       <div id="botProblems" class="sub" style="color:var(--bad)"></div>
       <div class="row">
         <label>서버 ID <input id="dGuild" size="20"></label><label>카테고리 ID <input id="dCat" size="20"></label>
-        <label>운영진 역할 ID <input id="dStaff" size="20"></label><label>공개 알림 채널 ID (선택) <input id="dPub" size="20"></label>
+        <label>운영진 역할 ID <input id="dStaff" size="20"></label><label title="경기 결과만 올라가요">#경기결과 채널 ID (선택) <input id="dPub" size="20"></label><label title="경기 전 증강 공개 기록. 비워 두면 디스코드에 안 올라가요">증강 공개 채널 ID (선택) <input id="dReveal" size="20"></label>
         <label><input type="checkbox" id="dEnabled"> 사용</label><button id="dSave">저장</button><button id="dRecheck">다시 점검</button>
       </div>
       <details><summary>선수 명단 (엔트리 네임 ↔ 디스코드) — <span id="rosterInfo"></span></summary>
@@ -151,13 +173,12 @@ function render(v) {
   $('#ovAnim').value = v.overlay.anim || 'gacha';
   $('#ovSound').checked = v.overlay.sound !== false;
   if (document.activeElement !== $('#ovVol')) { $('#ovVol').value = Math.round((v.overlay.volume ?? 0.7) * 100); $('#ovVolN').textContent = $('#ovVol').value + '%'; }
-  if (document.activeElement !== $('#igAuto')) $('#igAuto').value = v.overlay.ingameAuto || 0;
   igRender();
   const fm = v.matches.find(m => m.id === v.featured); $('#ovNow').textContent = fm ? `지금 방송: ${fm.round} ${fm.p1.name} vs ${fm.p2.name}` : '방송할 대진을 ③에서 📺 로 고르세요';
   // 디스코드
   $('#botState').textContent = ds.message || ({ ready: '연결됨' }[ds.status] || ds.status); $('#botState').className = 'badge ' + (ds.status === 'ready' ? 'ok' : ds.status === 'error' ? 'bad' : '');
   $('#botProblems').innerHTML = (ds.problems || []).map(x => '⚠ ' + esc(x)).join('<br>') + (ds.config.tokenSet ? '' : '<br>⚠ .env에 DISCORD_BOT_TOKEN이 없습니다.');
-  for (const [id, k] of [['dGuild', 'guildId'], ['dCat', 'categoryId'], ['dStaff', 'staffRoleId'], ['dPub', 'publicChannelId']]) if (document.activeElement !== $('#' + id)) $('#' + id).value = ds.config[k] || '';
+  for (const [id, k] of [['dGuild', 'guildId'], ['dCat', 'categoryId'], ['dStaff', 'staffRoleId'], ['dPub', 'publicChannelId'], ['dReveal', 'revealChannelId']]) if (document.activeElement !== $('#' + id)) $('#' + id).value = ds.config[k] || '';
   $('#dEnabled').checked = ds.config.enabled !== false;
   $('#rosterInfo').textContent = `${ds.roster.filter(r => r.id).length}/${ds.roster.length}명 연결` + (ds.unmatched.length ? ` · 명단에 없는 선수 ${ds.unmatched.length}명` : '');
   $('#rosterList').innerHTML = (ds.unmatched.length ? `<div style="color:var(--accent)">명단에 없는 선수: ${ds.unmatched.map(esc).join(', ')}</div>` : '') + ds.roster.map(r => `${esc(r.name)} → ${r.id ? '✓ ' + esc(r.label || r.id) : '⚠ ' + esc(r.note)}`).join('<br>');
@@ -198,7 +219,7 @@ function renderMatches(v) {
         ${m.blockers.length ? `<span class="sub">선택 대기: ${m.blockers.map(esc).join(', ')}</span>` : ''}</div>
         <div class="row" style="margin:0">
           <button class="small" data-act="feature" data-mid="${v.featured === m.id ? '' : m.id}">${v.featured === m.id ? '📺 방송 중' : '📺 방송'}</button>
-          ${v.featured === m.id && m.status === 'revealed' ? `<button class="small" data-ig-btn data-act="${v.overlay.ingame ? 'igHide' : 'igShow'}">${v.overlay.ingame ? '🎮 경기 중 표시 숨기기' : '🎮 경기 중 표시 보이기'}</button><button class="small" data-act="sideSwap" title="철권에서 왼쪽에 적힌 선수가 오른쪽(2P)이면 눌러 경기 중 표시·점수판 좌우를 맞춰요">⇄ 좌우 바꾸기 (왼쪽 ${esc((v.overlay.sideSwap ? m.p2 : m.p1).name)})</button>` : ''}
+          ${v.featured === m.id && m.status === 'revealed' ? `<button class="small" data-ig-btn data-act="${v.overlay.ingame ? 'igHide' : 'igShow'}">${v.overlay.ingame ? '↩ VS 화면으로' : '🎮 게임 시작'}</button><button class="small" data-act="sideSwap" title="철권에서 왼쪽에 적힌 선수가 오른쪽(2P)이면 눌러 경기 중 표시·점수판 좌우를 맞춰요">⇄ 좌우 바꾸기 (왼쪽 ${esc((v.overlay.sideSwap ? m.p2 : m.p1).name)})</button>` : ''}
           ${m.status === 'waiting' ? `<button class="small primary" data-act="reveal" data-mid="${m.id}">공개</button>${m.blockers.length ? `<button class="small" data-act="reveal" data-mid="${m.id}" data-force="1" title="선택 안 한 선수는 자동(유지/새로 뽑기)으로 처리">강제 공개</button>` : ''}` : ''}
           ${m.status === 'done' ? `<button class="small" data-act="undoWinner" data-mid="${m.id}">결과 취소</button>` : ''}
           ${m.status !== 'done' ? `<button class="small danger" data-act="deleteMatch" data-mid="${m.id}">삭제</button>` : ''}
@@ -235,9 +256,9 @@ document.addEventListener('click', e => {
   const d = b.dataset;
   const A = {
     reveal: () => run(() => act('reveal', { mid: d.mid, force: !!d.force }), '공개했습니다'),
-    igShow: () => run(() => act('setOverlay', { ingame: true }), '경기 중 표시를 켰습니다'),
+    igShow: () => run(() => act('setOverlay', { ingame: true }), '게임 중 화면으로 바꿨습니다'),
     sideSwap: () => run(() => act('sideSwap')), boardScore: () => run(() => act('boardScore', { side: d.side, d: Number(d.d) })), boardReset: () => run(() => act('boardReset')),
-    igHide: () => run(() => act('setOverlay', { ingame: false }), '경기 중 표시를 숨겼습니다'),
+    igHide: () => run(() => act('setOverlay', { ingame: false }), 'VS 화면으로 돌아왔습니다'),
     winner: () => confirm(`${b.textContent.trim()} — 결과를 입력할까요?`) && run(() => act('winner', { mid: d.mid, side: d.side }), '결과 입력 → 승자에게 선택을 보냈습니다'),
     undoWinner: () => confirm('결과를 취소할까요?') && run(() => act('undoWinner', { mid: d.mid }), '취소했습니다'),
     deleteMatch: () => confirm('이 대진을 삭제할까요?') && run(() => act('deleteMatch', { mid: d.mid })),
@@ -275,27 +296,64 @@ document.querySelectorAll('[data-ov]').forEach(b => b.onclick = () => copyText(`
 $('#ovSound').onchange = e => run(() => act('setOverlay', { sound: e.target.checked }));
 $('#ovVol').oninput = e => $('#ovVolN').textContent = e.target.value + '%';
 $('#ovVol').onchange = e => run(() => act('setOverlay', { volume: Number(e.target.value) / 100 }));
-$('#igAutoSave').onclick = () => run(() => act('setOverlay', { ingameAuto: Number($('#igAuto').value) }), '저장했습니다');
 // 경기 중 표시 상태 (자동 숨김 남은 시간 포함)
 function igRender() {
   if (!V) return; const o = V.overlay, fm = V.matches.find(m => m.id === V.featured);
   const left = o.ingameUntil ? Math.max(0, Math.ceil((o.ingameUntil - Date.now()) / 1000)) : 0;
   const live = o.ingame && fm && fm.status === 'revealed';
-  $('#igState').textContent = o.ingame ? (live ? '표시 중' : '켜짐 (공개된 📺 대진이 없어 안 보임)') + (left ? ` · ${left}초 후 숨김` : '') : '숨김';
+  $('#igState').textContent = o.ingame ? (live ? '게임 중 화면' : '게임 중 (공개된 📺 대진이 없어 VS 화면)') : 'VS 화면';
   $('#igState').className = 'badge ' + (live ? 'ok' : o.ingame ? 'warn' : '');
-  document.querySelectorAll('[data-ig-btn]').forEach(b => { b.textContent = o.ingame ? '🎮 경기 중 표시 숨기기' : '🎮 경기 중 표시 보이기'; b.dataset.act = o.ingame ? 'igHide' : 'igShow'; });
+  document.querySelectorAll('[data-ig-btn]').forEach(b => { b.textContent = o.ingame ? '↩ VS 화면으로' : '🎮 게임 시작'; b.dataset.act = o.ingame ? 'igHide' : 'igShow'; });
 }
 setInterval(igRender, 1000);
 $('#ovAnim').onchange = e => run(() => act('setOverlay', { anim: e.target.value }), '연출을 바꿨습니다');
 $('#ovReplay').onclick = () => run(() => act('setOverlay', { replay: true }), '등장 연출을 다시 재생합니다');
 $('#ovMode').onchange = e => run(() => act('setOverlay', { mode: e.target.value }));
 $('#ovEffect').onchange = e => run(() => act('setOverlay', { showEffect: e.target.checked }));
-$('#dSave').onclick = () => run(() => post('/api/admin/discord/config', { guildId: $('#dGuild').value, categoryId: $('#dCat').value, staffRoleId: $('#dStaff').value, publicChannelId: $('#dPub').value, enabled: $('#dEnabled').checked }), '저장했습니다. 봇을 다시 연결합니다');
+$('#dSave').onclick = () => run(() => post('/api/admin/discord/config', { guildId: $('#dGuild').value, categoryId: $('#dCat').value, staffRoleId: $('#dStaff').value, publicChannelId: $('#dPub').value, revealChannelId: $('#dReveal').value, enabled: $('#dEnabled').checked }), '저장했습니다. 봇을 다시 연결합니다');
 $('#dRecheck').onclick = () => run(() => post('/api/admin/discord/recheck'), r => r.problems.length ? '문제 ' + r.problems.length + '개' : '문제 없음');
 $('#rosterSave').onclick = () => run(() => post('/api/admin/discord/roster', { text: $('#roster').value, replace: $('#rosterReplace').checked }), r => `${r.total}명 중 ${r.linked}명 연결`);
 $('#resetAll').onclick = () => confirm('정말 초기화할까요? 되돌릴 수 없습니다.') && run(() => act('resetAll', { confirm: $('#resetConfirm').value }), '초기화했습니다');
 
-poll('/api/admin/poll', v => { $('#conn').textContent = ''; render(v); }, err => $('#conn').textContent = '⚠ ' + err);
+
+// ---------------- 휴식 · 이벤트 ----------------
+function brkRender(v) {
+  const b = v.breakInfo; if (!b) return; const e = b.event;
+  const left = b.on && b.until ? Math.max(0, Math.ceil((b.until - Date.now()) / 1000)) : 0;
+  const where = b.mode === 'gift' ? '선물 뽑기' : '휴식 화면';
+  $('#brkState').textContent = b.on ? `${where}` + (b.until ? (left ? ` · ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} 남음` : ' · 시간 다 됨') : '') : '꺼짐';
+  $('#brkState').className = 'badge ' + (b.on ? 'warn' : '');
+  $('#brkRest').className = 'small' + (b.on && b.mode !== 'gift' ? ' primary' : ''); $('#brkGift').className = 'small' + (b.on && b.mode === 'gift' ? ' primary' : '');
+  const keep = id => document.activeElement === $(id);
+  if (!keep('#brkTitle')) $('#brkTitle').value = b.title || ''; if (!keep('#brkMsg')) $('#brkMsg').value = b.msg || '';
+  $('#evOn').checked = !!e.on; if (!keep('#evTitle')) $('#evTitle').value = e.title || ''; if (!keep('#evPrize')) $('#evPrize').value = e.prize || '';
+  if (!keep('#evHow') && $('#evHow').dataset.dirty !== '1') $('#evHow').value = e.how || '';
+  if (!keep('#clUrl') && $('#clUrl').dataset.dirty !== '1') $('#clUrl').value = e.claimUrl || '';
+  if (!keep('#clSteps')) $('#clSteps').value = e.claimSteps || ''; if (!keep('#clNote')) $('#clNote').value = e.claimNote || '';
+  $('#clState').textContent = e.claimOn ? (b.on && b.mode === 'gift' ? '화면에 나오는 중' : '켜짐 (선물 뽑기 화면에서 보임)') : '꺼짐';
+  $('#clState').className = 'badge ' + (e.claimOn ? 'ok' : '');
+}
+setInterval(() => V && brkRender(V), 1000);
+$('#brkStart').onclick = () => run(() => act('breakStart', { minutes: Number($('#brkMin').value), title: $('#brkTitle').value, msg: $('#brkMsg').value, next: $('#brkNext').checked }), '휴식 화면을 켰습니다');
+document.querySelectorAll('[data-brk]').forEach(b => b.onclick = () => run(() => act('breakAdd', { minutes: Number(b.dataset.brk) })));
+$('#brkEnd').onclick = () => run(() => act('breakEnd'), '휴식을 끝냈습니다');
+$('#brkRest').onclick = () => run(() => act('breakMode', { mode: 'rest' }), '휴식 화면');
+$('#brkGift').onclick = () => run(() => act('breakMode', { mode: 'gift' }), '선물 뽑기 화면');
+$('#brkTextSave').onclick = () => run(() => act('breakText', { title: $('#brkTitle').value, msg: $('#brkMsg').value, next: $('#brkNext').checked }), '저장했습니다');
+$('#brkNext').onchange = () => run(() => act('breakText', { next: $('#brkNext').checked }));
+$('#evOn').onchange = () => run(() => act('eventSet', { on: $('#evOn').checked }));
+$('#evHow').oninput = () => $('#evHow').dataset.dirty = '1';
+$('#clUrl').oninput = () => $('#clUrl').dataset.dirty = '1';
+$('#clShow').onclick = () => run(async () => {
+  await act('eventSet', { claimUrl: $('#clUrl').value, claimOn: true }); $('#clUrl').dataset.dirty = '';
+  if (V && V.breakInfo && V.breakInfo.on && V.breakInfo.mode !== 'gift') await act('breakMode', { mode: 'gift' });
+}, '받는 법 띠를 띄웠습니다');
+$('#clHide').onclick = () => run(() => act('eventSet', { claimOn: false }), '받는 법 띠를 내렸습니다');
+$('#clSave').onclick = () => run(() => act('eventSet', { claimSteps: $('#clSteps').value, claimNote: $('#clNote').value }), '저장했습니다');
+$('#evSave').onclick = () => run(async () => { await act('eventSet', { title: $('#evTitle').value, prize: $('#evPrize').value, how: $('#evHow').value }); $('#evHow').dataset.dirty = ''; }, '저장했습니다');
+
+poll('/api/admin/poll', v => { $('#conn').textContent = ''; render(v); brkRender(v); }, err => $('#conn').textContent = '⚠ ' + err);
 // 공개 후 입력: 어느 대진의 입력인지 찾아서 보냄
 AsksUI.bind((id, value) => { const mm = (V.matches || []).find(x => (x.askList || []).some(a => a.id === id)); return act('ask', { mid: mm && mm.id, id, value }).then(() => toast('입력했습니다')); });
+SkinPicker.mount(document.getElementById('skinPick'), '/api/admin/action');   // 게임 중 점수판 스킨
 </script></body></html>

@@ -17,6 +17,7 @@ const { createPartyDiscord } = require('./party-discord');
 
 const PORT = Number(process.env.PORT) || 3300;          // 대회 프로그램(3200), 밴픽(3000/3100)과 동시에 실행 가능
 const PUBLIC = path.join(ROOT, 'public');
+const skins = require('./skins')(ROOT);   // 게임 중 점수판 스킨 (세 프로그램 공통)
 const deck = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'augments.json'), 'utf8'));
 const chars = () => JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'characters.json'), 'utf8'));
 
@@ -51,17 +52,27 @@ function partyView(peek) {
   return { rev: partyRev, party: party.view({ peek }), discord: { ...bot.status(), guildId: cfg.guildId || '', guildSet: !!cfg.guildId, tokenSet: cfg.tokenSet, partyChannelId: cfg.partyChannelId || '' } };
 }
 const partyOps = {
-  open(p) {
+  boardSkin({ id }) { skins.select(id); },   // 게임 중 점수판 스킨 고르기
+  async open(p) {
     const ch = String(p.channelId || '').trim();
     if (!/^\d{15,21}$/.test(ch)) throw new Error('파티를 올릴 디스코드 채널 ID를 넣어 주세요.');
+    // 채널이 설정한 서버에 있는지 확인 (다른 서버 채널이면 게시판은 올라가도 버튼이 안 먹힘)
+    const g = await bot.channelGuild(ch);
+    if (g.error) throw new Error(g.error);
+    if (g.guildId && g.guildId !== bot.publicConfig().guildId) throw new Error(`이 채널은 설정한 서버(${bot.publicConfig().guildId || '미설정'})가 아니라 다른 서버(${g.guildId})에 있어요. 아래 "디스코드 연결"의 서버 ID를 ${g.guildId} 로 바꾸고 저장한 뒤 다시 열어 주세요.`);
     bot.setConfig({ partyChannelId: ch });
-    party.open({ title: p.title, channelId: ch, maxPlayers: p.maxPlayers, initialChoices: p.initialChoices });
+    party.open({ title: p.title, channelId: ch, maxPlayers: p.maxPlayers, initialChoices: p.initialChoices, bestOf: p.bestOf !== undefined ? p.bestOf : 3, loserPick: p.loserPick !== false, thirdPlace: !!p.thirdPlace });
   },
   end() { closingBoards.push(party.end()); },
   kick({ uid }) { party.kick(uid); },
   setMax({ max }) { party.setMax(max); },
   start() { party.start(); },
-  winner({ side }) { party.winner(side); },
+  winner({ side, whole }) { party.winner(side, { whole: !!whole }); },
+  undoGame() { party.undoGame(); },
+  loserAuto() { party.loserAuto(); },
+  setLoserPick({ on }) { party.setLoserPick(on); },
+  setThirdPlace({ on }) { party.setThirdPlace(on); },
+  setBestOf({ n }) { party.setBestOf(n); },
   undo() { party.undo(); },
   reveal({ force }) { party.reveal({ force }); },
   gm({ action, side, arg }) { party.gm(action, side, arg); },
@@ -124,14 +135,15 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
   if (!isLocal(req)) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('이 PC에서만 열 수 있습니다.'); }
   try {
-    if (Pn === '/api/party/overlay') { const rev = Number(url.searchParams.get('rev')); return waitFor(req, () => partyRev !== rev, () => json(res, 200, { ...party.overlayView(), rev: partyRev })); }
+    if (Pn === '/api/party/overlay') { const rev = Number(url.searchParams.get('rev')); return waitFor(req, () => partyRev !== rev, () => json(res, 200, { ...party.overlayView(), rev: partyRev, boardSkin: skins.current() })); }
     if (Pn.startsWith('/api/')) {
       if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '이 PC의 방장 화면에서만 가능합니다.' });
+      if (Pn === '/api/skins') return json(res, 200, { ok: true, current: skins.current(), list: skins.list() });   // 게임 중 점수판 스킨 목록
       if (Pn === '/api/party/poll') { const rev = Number(url.searchParams.get('rev')), peek = url.searchParams.get('peek') === '1'; return waitFor(req, () => partyRev !== rev, () => json(res, 200, partyView(peek))); }
       if (Pn === '/api/party/action' && req.method === 'POST') {
         const { type, ...p } = await readBody(req);
         if (!partyOps[type]) throw new Error('알 수 없는 동작: ' + type);
-        partyOps[type](p); partyTouch();
+        await partyOps[type](p); partyTouch();
         return json(res, 200, { ok: true });
       }
       if (Pn === '/api/discord/config' && req.method === 'POST') { const { guildId } = await readBody(req); bot.setConfig({ guildId }); partyTouch(); return json(res, 200, { ok: true }); }

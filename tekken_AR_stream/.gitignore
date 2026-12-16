@@ -9,8 +9,12 @@ node_modules/
 unused/
 
 
-# 점수판 스킨 그림 (YMSB 제작자의 것 — 저장소에 올리지 않음, public/skins/ymsb02/README.md 참고)
-public/skins/ymsb02/*.png
+# 게임 중 점수판: 직접 넣은 스킨 폴더(YMSB 등)는 올리지 않음 — 안내문과 크기 견본만 올림 (public/skins/README.md)
+public/skins/*
+!public/skins/README.md
+!public/skins/sample-guide/
+# 고른 스킨 (실행 중 생기는 파일)
+scoreboard.json
 
 # 환경 변수 / 비밀 정보
 .env

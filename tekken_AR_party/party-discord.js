@@ -35,7 +35,7 @@ function createPartyDiscord({ party }) {
       e.fields.push({ name: '참가자', value: v.members.length ? v.members.map((m, i) => `${i + 1}. ${m.name}`).join('\n').slice(0, 1020) : '아직 아무도 없어요' });
       comps = [row(btn('✋ 참가하기', 'ap:join', 3, v.members.length >= v.maxPlayers), btn('나가기', 'ap:leave', 2), btn('🎴 내 상태', 'ap:me', 1))];
     } else {
-      if (v.status === 'done' && v.champion) e.description = `🏆 **우승: ${v.champion.name}**${v.champion.card ? ` — 마지막 증강 [${v.champion.card.tierName}] ${v.champion.card.name}` : ''}\n함께해 주셔서 감사합니다!`;
+      if (v.status === 'done' && v.champion) e.description = `🏆 **우승: ${v.champion.name}**${v.champion.card ? ` — 마지막 증강 [${v.champion.card.tierName}] ${v.champion.card.name}` : ''}${v.third ? `\n🥉 3위: **${v.third}**` : ''}\n함께해 주셔서 감사합니다!`;
       else if (v.current) {
         const c = v.current;
         const wait = c.blockers.length ? `\n⏳ 고르는 중: ${c.blockers.join(', ')}` : '';
@@ -63,33 +63,34 @@ function createPartyDiscord({ party }) {
     return { content: '', embeds: [{ title: `🎮 ${last.title}`, color: 0x555555, description: `파티가 종료되었습니다.${last.champion ? `\n🏆 우승: **${last.champion}**` : ''}` }], components: [] };
   }
 
-  // ---------------- 채널 알림 ----------------
+  // ---------------- 채널 알림 (간소하게 · 대회 프로그램과 같은 모양) ----------------
+  // 채널에는 게임 시작 · 경기 시작(두 사람 부르기) · 스탠드 지목(대신할 사람 부르기) · 판에서 진 사람 부르기 · 결과 한 줄 · 우승만 올림.
+  // 카드 내용과 효과는 VS 화면과 각자의 "🎴 내 상태", 진행 상황은 게시판에서 봄.
   function renderFeed(f) {
     const P = party.raw(), E = party.engine(); if (!P || !E) return null;
     const d = f.data || {}, m = d.matchId && E.S.matches[d.matchId];
-    if (f.type === 'start') return { content: `🎮 **게임 시작!** ${d.count}명이 참가했어요.\n모두 게시판의 **🎴 내 카드 · 선택하기** 버튼을 눌러 첫 증강을 골라 주세요.` };
+    if (f.type === 'start') return { content: `🎮 **게임 시작!** ${d.count}명 참가 — 🎴 버튼으로 첫 증강을 골라 주세요` };
     if (f.type === 'reveal' && m) {
-      const v = E.matchView(m), ids = [uidOfName(v.p1.name), uidOfName(v.p2.name)].filter(Boolean);
-      const subs = ['p1', 'p2'].map(s => m.extras && m.extras[`stand_${s}`] && m.extras[`stand_${s}`].uid).filter(Boolean);
-      const ex = extrasLines(m.extras, { p1: v.p1.name, p2: v.p2.name }).map(l => { const sb = ['p1', 'p2'].map(s => m.extras[`stand_${s}`]).find(x => x && x.uid && l.includes(x.name) && l.startsWith('🧍')); return sb ? l.replace(`**${sb.name}**`, `<@${sb.uid}>`) : l; });
-      return { content: `⚔️ **${m.round}** ${ids.length === 2 ? `<@${ids[0]}> vs <@${ids[1]}>` : `${v.p1.name} vs ${v.p2.name}`} — 증강 공개!${(n => n.length ? '\n📣 ' + n.join(' / ') : '')(m.notes.filter(x => !/^스탠드 술사: .+ 대신 /.test(x)))}${ex.length ? '\n' + ex.join('\n') : ''}`,
-        allowed_mentions: { users: [...ids, ...subs] }, embeds: [cardEmbed(v.p1.card, v.p1.name), cardEmbed(v.p2.card, v.p2.name)] };
-    }
-    if (f.type === 'update' && m) return { content: `📣 **${m.round}** ${m.notes[m.notes.length - 1] || '경기 정보가 바뀌었습니다'}${extrasLines(m.extras, { p1: E.S.players[m.p1].name, p2: E.S.players[m.p2].name }).map(x => '\n' + x).join('')}` };
-    if (f.type === 'result' && m) {
-      const W = E.S.players[m[m.winner]], uid = uidOfName(W.name);
-      if (d.final) return { content: `🏁 **결승** ${W.name} 승리!` };
-      return { content: `🏁 **${m.round}** ${uid ? `<@${uid}>` : W.name} 승리!\n다음 경기 전에 🎴 버튼을 눌러 **승리 후 선택**(유지 · 약탈 · 새 카드)을 해 주세요.`, allowed_mentions: { users: uid ? [uid] : [] } };
+      const v = E.matchView(m), ids = [uidOfName(v.p1.name), uidOfName(v.p2.name)];
+      const who = i => ids[i] ? `<@${ids[i]}>` : `**${[v.p1, v.p2][i].name}**`;
+      return { content: `⚔️ **${m.round}** · ${who(0)} vs ${who(1)} — 경기 시작!`, allowed_mentions: { users: ids.filter(Boolean) } };
     }
     if (f.type === 'stand' && m) {
       const x = m.extras[`stand_${d.side}`] || {}, holder = E.S.players[m[d.side]].name;
-      return { content: `🧍 **${m.round}** 스탠드 술사: **${holder}** 대신 ${x.uid ? `<@${x.uid}>` : x.name}이(가) 플레이합니다!`, allowed_mentions: { users: x.uid ? [x.uid] : [] } };
+      return { content: `🧍 **${m.round}** · ${holder} 대신 ${x.uid ? `<@${x.uid}>` : `**${x.name}**`} 플레이!`, allowed_mentions: { users: x.uid ? [x.uid] : [] } };
     }
-    if (f.type === 'champion') {
-      const v = party.view();
-      return { content: `🏆 **우승: ${v.champion.name}!** 축하합니다! 🎉`, embeds: v.champion.card ? [cardEmbed(v.champion.card, '우승 증강')] : [] };
+    if (f.type === 'loserPick' && m) {   // 판에서 진 사람 부르기 (안 부르면 본인이 모름)
+      const nm = E.S.players[m[d.side]].name, uid = uidOfName(nm);
+      return { content: `😤 ${uid ? `<@${uid}>` : `**${nm}**`} 다음 판 전에 🎴 버튼에서 카드 유지 / 바꾸기를 골라 주세요`, allowed_mentions: { users: uid ? [uid] : [] } };
     }
-    return null;
+    if (f.type === 'result' && m && !m.winner) return null;   // 올리기 전에 결과가 취소됨
+    if (f.type === 'result' && m) {   // 예) 🏁 1라운드 #1 · [샹크스!! 팔이!!!] 레우기 vs [원등룰] 철권고수 · 2 : 1 · 🏆 레우기 승리!
+      const v = E.matchView(m), who = side => `${m.eff && m.eff[side] ? `[${E.cardName(m.eff[side])}] ` : ''}**${v[side].name}**`;
+      const sc = d.score ? ` · **${d.score.p1} : ${d.score.p2}**` : '';
+      return { content: `🏁 **${d.final ? '결승' : m.round}** · ${who('p1')} vs ${who('p2')}${sc} · 🏆 **${v[m.winner].name}** 승리!` };
+    }
+    if (f.type === 'champion') { const v = party.view(); return { content: `🏆 **우승: ${v.champion.name}!**${v.third ? ` · 🥉 3위: **${v.third}**` : ''} 축하합니다 🎉` }; }
+    return null;   // update(경기 정보 바뀜) 등은 채널에 안 올림 — 게시판과 VS 화면에 나옴
   }
 
   // ---------------- 나만 보기 개인 패널 ----------------
@@ -111,6 +112,11 @@ function createPartyDiscord({ party }) {
       out.embeds = [cardEmbed(pd.current, '✋ 지금 내 카드'), ...(pd.loot ? [cardEmbed(pd.loot, `🏴‍☠️ ${pd.from}의 카드 (약탈)`)] : []), ...(pd.newCard ? [cardEmbed(pd.newCard, '🎁 새로 받을 카드')] : [])];
       out.components = [row(...pd.options.map(o => btn(WIN_KO[o], `ap:win:${o}`, o === 'keep' ? 3 : o === 'loot' ? 4 : 1))), refresh];
       return say('🏆 **승리 축하해요!** 다음 경기 전에 하나를 골라 주세요. (되돌릴 수 없어요)');
+    }
+    if (pd && pd.type === 'loserPick') {
+      out.embeds = pd.options.map(c => cardEmbed(c, c.id === pd.keep ? '✋ 지금 내 카드 (유지)' : '🎁 새 카드'));
+      out.components = [row(...pd.options.map(c => btn(c.id === pd.keep ? `✋ 유지 — ${c.name}` : `🎁 ${c.name}`, `ap:loser:${c.id}`, c.id === pd.keep ? 3 : 1))), refresh];
+      return say('😤 **이번 판은 졌어요.** 다음 판 전에 지금 카드를 유지할지, 새 카드로 바꿀지 골라 주세요. 바꾸면 증강이 다시 공개돼요.');
     }
     if (pd && pd.type === 'adopt') {
       out.embeds = pd.options.map(c => cardEmbed(c));
@@ -145,7 +151,7 @@ function createPartyDiscord({ party }) {
   function onButton(id, user) {
     const [, action, ...rest] = id.split(':'); const arg = rest.join(':');
     const neu = body => ({ mode: 'new', body }), upd = body => ({ mode: 'update', body });
-    const inPanel = ['refresh', 'pick', 'win', 'adopt', 'dice', 'stand'].includes(action);
+    const inPanel = ['refresh', 'pick', 'win', 'adopt', 'dice', 'stand', 'loser'].includes(action);
     try {
       if (action === 'join') {
         const r = party.join(user.id, user.name);
@@ -156,6 +162,7 @@ function createPartyDiscord({ party }) {
       if (action === 'refresh') return upd(renderPanel(user.id));
       if (action === 'pick') { const v = party.act(user.id, 'pick', arg); return upd(renderPanel(user.id, `✅ 선택 완료! 내 증강: **${v.card ? v.card.name : '없음'}**`)); }
       if (action === 'win') { const v = party.act(user.id, 'win', arg); return upd(renderPanel(user.id, `✅ ${WIN_KO[arg]} → 내 증강: **${v.card ? v.card.name : '없음'}**`)); }
+      if (action === 'loser') { const v = party.act(user.id, 'loser', arg); return upd(renderPanel(user.id, `✅ 다음 판 내 증강: **${v.card ? v.card.name : '없음'}**`)); }
       if (action === 'adopt') { const v = party.act(user.id, 'adopt', arg); return upd(renderPanel(user.id, `✅ 입양 완료: **${v.card ? v.card.name : '없음'}**`)); }
       if (action === 'stand') { party.act(user.id, 'stand', arg); return upd(renderPanel(user.id, `✅ 지목 완료: **${party.nameOf(arg)}** 님이 대신 플레이합니다.`)); }
       if (action === 'dice') { const v = party.act(user.id, 'dice'); const d = v.match && v.match.extras.lastDice; return upd(renderPanel(user.id, `🎲 잡기 면역 라운드: **${d ? d.value : '?'}라운드**`)); }

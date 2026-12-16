@@ -14,10 +14,12 @@ loadEnv(path.join(ROOT, '.env'));   // .env → process.env (봇 토큰 등 비�
 const { fetchTonamel } = require('./tonamel');
 const { createBot } = require('./discord-bot');
 const { createEngine, defaultState, normName } = require('./engine');
+const createSkins = require('./skins');   // 게임 중 점수판 스킨 (세 프로그램 공통)
 
 const PORT = Number(process.env.PORT) || 3200;          // 밴픽(3000/3100)과 동시에 실행 가능
 const ONLINE = process.env.AR_ONLINE === '1';
 const PUBLIC = path.join(ROOT, 'public');
+const skins = createSkins(ROOT);
 const STATE_FILE = path.join(ROOT, 'state.json');
 const DECK_FILE = path.join(ROOT, 'data', 'augments.json');
 const CHAR_FILE = path.join(ROOT, 'config', 'characters.json');
@@ -59,8 +61,25 @@ function waitFor(set, req, ready, respond) {
   const t = setTimeout(fire, 25000); set.add(fire);
   req.on('close', () => { done = true; set.delete(fire); clearTimeout(t); });
 }
+// ---------------- 3위 결정전 (ADR 0017) ----------------
+// 싱글 토너먼트에서 준결승 패자는 '탈락'이 되므로, 3위 결정전 대진을 만들 때 다시 출전시킨다.
+// 준결승 승자가 약탈로 카드를 가져가 카드가 없으면 새 카드를 준다 (공개 전에 다시 확인).
+const is3rd = round => /3\s*위|3\s*[·,]\s*4\s*위/.test(String(round || ''));
+function prep3rd(names) {
+  for (const n of names) {
+    const p = E.playerByName(n); if (!p) continue;
+    if (p.status !== 'active') { p.status = 'active'; E.log(`${p.name}: 3위 결정전 출전 (준결승 패자)`, p.id); }
+  }
+}
+function cards3rd() {
+  for (const id of S.matchOrder) {
+    const m = S.matches[id]; if (!m || m.status !== 'waiting' || !is3rd(m.round)) continue;
+    for (const pid of [m.p1, m.p2]) { const p = P(pid); if (p && !p.card && !p.pending) { try { E.redraw(p.id, { discardOld: false, how: '3위 결정전 새 카드 (카드가 없어서)' }); } catch (e) { console.log('  ✖ 3위 결정전 카드 지급 실패:', e.message); } } }
+  }
+}
 // 선택이 끝난 대진은 자동 공개 (설정)
 function autoReveal() {
+  cards3rd();
   if (!S.settings.autoReveal) return;
   for (const id of S.matchOrder) { const m = S.matches[id]; if (m && E.canReveal(m)) { try { E.reveal(m.id); } catch (e) { console.log('  ✖ 자동 공개 실패:', e.message); } } }
 }
@@ -96,16 +115,33 @@ function adminView() {
     tiers: deck.tiers, tierCounts: counts, cards: deck.cards.map(c => ({ id: c.id, name: c.name, tier: c.tier, limited: !!c.limited })),
     players: S.order.map(P).filter(Boolean).map(playerRow),
     matches: S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? E.pendingAsks(m.id) : [] })).reverse(),
-    discard: S.discard.map(E.cardView), removed: S.removed.map(E.cardView), featured: S.featured, overlay: S.overlay,
+    discard: S.discard.map(E.cardView), removed: S.removed.map(E.cardView), featured: S.featured, overlay: S.overlay, breakInfo: breakView(),
     log: S.log.slice(-60).reverse().map(l => ({ t: l.t, text: l.text })),
     discord: { ...bot.status(), config: bot.publicConfig(), roster: S.roster, unmatched: S.order.map(P).filter(p => p && !idOf(p.name)).map(p => p.name) },
     mode: ONLINE ? 'online' : 'local', tunnel, base: publicBase(),
   };
 }
+// ---------------- 휴식 화면 · 기프티콘 이벤트 (ADR 0015) ----------------
+const CLAIM_STEPS = '① 주소로 접속하거나 QR 찍기   ② 로그인   ③ 기프티콘 받기', CLAIM_NOTE = '당첨된 분만 받을 수 있어요';
+// mode: 'rest' = 휴식 화면(전체 화면, 지급 안내) · 'gift' = 선물 뽑기 화면(가운데 투명 → OBS 아래의 PlaySquad 화면이 보임, 위에 제목+타이머만)
+const BREAK0 = () => ({ on: false, mode: 'rest', until: 0, title: '휴식 시간', msg: '', next: true, event: { on: false, title: '🎁 기프티콘 이벤트', prize: '', how: '', claimOn: false, claimUrl: '', claimSteps: CLAIM_STEPS, claimNote: CLAIM_NOTE } });
+if (!S.breakInfo) S.breakInfo = BREAK0();
+{ const e0 = BREAK0().event, e = S.breakInfo.event || {}; S.breakInfo = { ...BREAK0(), ...S.breakInfo, event: Object.fromEntries(Object.keys(e0).map(k => [k, e[k] !== undefined ? e[k] : e0[k]])) }; }   // 예전 저장 파일의 추첨 명단 등은 버림
+// 휴식 화면에 띄울 다음 경기: 📺 대진이 아직 안 끝났으면 그것, 아니면 결과가 안 난 첫 대진
+function nextMatchView() {
+  const ok = m => m && m.status !== 'done';
+  const m = ok(S.featured && S.matches[S.featured]) ? S.matches[S.featured] : S.matchOrder.map(id => S.matches[id]).find(ok);
+  return m ? { round: m.round || '', p1: (P(m.p1) || {}).name || '?', p2: (P(m.p2) || {}).name || '?' } : null;
+}
+function breakView() {
+  const b = S.breakInfo, e = b.event;
+  return { on: b.on, mode: b.mode === 'gift' ? 'gift' : 'rest', until: b.until, title: b.title, msg: b.msg, next: b.next ? nextMatchView() : null,
+    event: { on: e.on, title: e.title, prize: e.prize, how: e.how, claimOn: e.claimOn && !!e.claimUrl, claimUrl: e.claimUrl, claimSteps: e.claimSteps, claimNote: e.claimNote } };
+}
 function overlayView() {
   const m = S.featured && S.matches[S.featured];
   const b = S.board && m && S.board.mid === m.id ? S.board : { p1: 0, p2: 0 };   // 경기 중 점수판: 운영자가 +/-로 맞추는 이번 대진 점수 (토나멜과 별개)
-  return { rev: S.rev, tournament: S.tournament, overlay: S.overlay, match: m ? E.matchView(m) : null, sideSwap: !!(S.overlay && S.overlay.sideSwap), board: m ? { title: S.tournament, p1: b.p1, p2: b.p2 } : null };
+  return { rev: S.rev, tournament: S.tournament, overlay: S.overlay, match: m ? E.matchView(m) : null, ingame: !!(S.overlay && S.overlay.ingame), sideSwap: !!(S.overlay && S.overlay.sideSwap), board: m ? { title: S.tournament, p1: b.p1, p2: b.p2 } : null, boardSkin: skins.current(), breakInfo: breakView() };
 }
 function playerView(p) {
   const m = E.activeMatchOf(p.id) || S.matchOrder.map(id => S.matches[id]).filter(x => x && (x.p1 === p.id || x.p2 === p.id)).pop();
@@ -121,12 +157,46 @@ function foresightFor(p) {
 
 // ---------------- 운영자 동작 ----------------
 let ingameTimer = null;
+// 게임 중 화면 끄기 (VS 화면으로) — 방송 대진이 바뀌거나 결과가 났을 때
+function igOff() { if (S.overlay) { S.overlay.ingame = false; S.overlay.ingameUntil = 0; } clearTimeout(ingameTimer); }
 if (S.overlay && S.overlay.ingameUntil) {   // 서버를 다시 켰을 때 남은 자동 숨김 시간 복구
   const left = S.overlay.ingameUntil - Date.now();
   if (left <= 0) { S.overlay.ingame = false; S.overlay.ingameUntil = 0; }
   else ingameTimer = setTimeout(() => { S.overlay.ingame = false; S.overlay.ingameUntil = 0; touch(); }, left);
 }
 const adminOps = {
+  // 휴식: 시간은 주최가 정함 (분). 끝나도 저절로 꺼지지 않고 "곧 시작" 안내만 — 끄는 건 주최
+  breakStart({ minutes, title, msg, next }) {
+    const min = Math.max(0, Math.min(180, Number(minutes) || 0)), b = S.breakInfo;
+    b.on = true; b.mode = 'rest'; b.until = min ? Date.now() + min * 60000 : 0;
+    if (title !== undefined) b.title = String(title).slice(0, 40) || '휴식 시간';
+    if (msg !== undefined) b.msg = String(msg).slice(0, 120);
+    if (next !== undefined) b.next = !!next;
+    E.log(`휴식 시작${min ? ` (${min}분)` : ''}`);
+  },
+  breakAdd({ minutes }) { const b = S.breakInfo; if (!b.on) throw new Error('휴식 중이 아닙니다.'); b.until = Math.max(Date.now(), b.until || Date.now()) + (Number(minutes) || 0) * 60000; if (b.until <= Date.now()) b.until = Date.now() + 1000; },
+  breakEnd() { S.breakInfo.on = false; S.breakInfo.mode = 'rest'; S.breakInfo.until = 0; S.breakInfo.event.claimOn = false; E.log('휴식 끝'); },   // 받는 법 띠는 다음 이벤트를 위해 내림 (주소는 남겨 둠)
+  // 휴식 화면 ↔ 선물 뽑기 화면 (타이머는 그대로 이어짐)
+  breakMode({ mode }) { const b = S.breakInfo; if (!b.on) throw new Error('휴식 중일 때만 바꿀 수 있습니다. 먼저 휴식을 시작하세요.'); b.mode = mode === 'gift' ? 'gift' : 'rest'; },
+  breakText({ title, msg, next }) { const b = S.breakInfo; if (title !== undefined) b.title = String(title).slice(0, 40) || '휴식 시간'; if (msg !== undefined) b.msg = String(msg).slice(0, 120); if (next !== undefined) b.next = !!next; },
+  // 기프티콘 이벤트: 지급 · 추첨은 PlaySquad 역조공으로 하고, 휴식 화면에는 안내만 띄움 (ADR 0015)
+  eventSet({ on, title, prize, how, claimOn, claimUrl, claimSteps, claimNote }) {
+    const e = S.breakInfo.event;
+    if (claimUrl !== undefined) {   // PlaySquad가 추첨 뒤 만들어 주는 받기 주소 (예: https://pls.gg/g/555). 이벤트 하나에 주소 하나
+      let u = String(claimUrl).trim();
+      if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+      if (u) { let ok = false; try { const x = new URL(u); ok = /^https?:$/.test(x.protocol) && x.hostname.includes('.'); } catch {} if (!ok || u.length > 200) throw new Error('주소 형식이 아닙니다. 예) https://pls.gg/g/555'); }
+      e.claimUrl = u; if (!u) e.claimOn = false;
+    }
+    if (claimOn !== undefined) { if (claimOn && !e.claimUrl) throw new Error('먼저 받기 주소를 넣어 주세요.'); e.claimOn = !!claimOn; }
+    if (claimSteps !== undefined) e.claimSteps = String(claimSteps).slice(0, 120) || CLAIM_STEPS;
+    if (claimNote !== undefined) e.claimNote = String(claimNote).slice(0, 80);
+    if (on !== undefined) e.on = !!on;
+    if (title !== undefined) e.title = String(title).slice(0, 40);
+    if (prize !== undefined) e.prize = String(prize).slice(0, 80);
+    if (how !== undefined) e.how = String(how).slice(0, 300);
+  },
+  boardSkin({ id }) { skins.select(id); },   // 게임 중 점수판 스킨 고르기
   setTournament({ name }) { S.tournament = String(name || '').slice(0, 80) || S.tournament; },
   setSettings(p) {
     const s = { ...S.settings };
@@ -155,21 +225,21 @@ const adminOps = {
     for (const line of String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)) {
       const m = line.match(/^(?:(.+?)[:|]\s*)?(.+?)\s+(?:vs\.?|VS|대)\s+(.+)$/);
       if (!m) { errs.push(line); continue; }
-      try { E.createMatch({ round: (m[1] || '').trim(), p1: m[2].trim(), p2: m[3].trim() }); n++; } catch (e) { errs.push(`${line} (${e.message})`); }
+      try { if (is3rd(m[1])) prep3rd([m[2].trim(), m[3].trim()]); E.createMatch({ round: (m[1] || '').trim(), p1: m[2].trim(), p2: m[3].trim() }); n++; } catch (e) { errs.push(`${line} (${e.message})`); }
     }
     if (errs.length && !n) throw new Error('읽지 못한 줄: ' + errs.join(' / '));
     return { added: n, errors: errs };
   },
   deleteMatch({ mid }) { const m = S.matches[mid]; if (!m) return; if (m.status === 'done') throw new Error('결과가 입력된 대진은 삭제하지 않습니다 (기록 보존).'); delete S.matches[mid]; S.matchOrder = S.matchOrder.filter(x => x !== mid); if (S.featured === mid) S.featured = null; E.log(`대진 삭제: ${m.round}`); },
   reveal({ mid, force }) { E.reveal(mid, { force: !!force }); },
-  winner({ mid, side }) { E.setWinner(mid, side); },
-  undoWinner({ mid }) { E.undoWinner(mid); },
+  winner({ mid, side }) { const m = S.matches[mid]; if (m && S.board && S.board.mid === mid && S.board.p1 + S.board.p2 > 0) m.resultScore = { p1: S.board.p1, p2: S.board.p2 }; E.setWinner(mid, side); if (S.featured === mid) igOff(); },   // 결과가 나면 VS 화면(결과)으로
+  undoWinner({ mid }) { E.undoWinner(mid); if (S.matches[mid]) delete S.matches[mid].resultScore; },
   gm({ mid, action, side, arg }) { E.gmAction(mid, action, side || null, arg); },
   // 경기 중 점수판 점수 (+1/-1). 대진이 바뀌면 0:0부터
   boardScore({ side, d }) { const m = S.featured && S.matches[S.featured]; if (!m) throw new Error('📺 방송 중인 대진이 없어요.'); if (!['p1', 'p2'].includes(side)) throw new Error('잘못된 요청'); if (!S.board || S.board.mid !== m.id) S.board = { mid: m.id, p1: 0, p2: 0 }; S.board[side] = Math.max(0, Math.min(99, S.board[side] + (Number(d) < 0 ? -1 : 1))); if (Number(d) > 0) E.rerollRandomChar(m.id, `점수 ${S.board.p1}:${S.board.p2}`); },   // 점수가 오르면(새 게임) 운명의 장난 다시 뽑기
   boardReset() { const m = S.featured && S.matches[S.featured]; S.board = m ? { mid: m.id, p1: 0, p2: 0 } : null; },
   sideSwap() { S.overlay = { ...S.overlay, sideSwap: !(S.overlay && S.overlay.sideSwap) }; },   // 경기 중 표시 좌우 바꾸기 (철권에서 왼쪽 선수가 2P일 때)
-  feature({ mid }) { if (mid && !S.matches[mid]) throw new Error('대진 없음'); S.featured = mid || null; },
+  feature({ mid }) { if (mid && !S.matches[mid]) throw new Error('대진 없음'); if ((mid || null) !== S.featured) igOff(); S.featured = mid || null; },   // 방송 대진을 바꾸면 VS 화면부터
   setOverlay(p) {
     const o = { ...S.overlay };
     if (p.mode) { if (!['match', 'hidden'].includes(p.mode)) throw new Error('표시 모드 오류'); o.mode = p.mode; }
@@ -180,7 +250,7 @@ const adminOps = {
     if (p.ingame !== undefined) {
       o.ingame = !!p.ingame; clearTimeout(ingameTimer); o.ingameUntil = 0;
       // 자동 숨김: 보이기를 누른 뒤 N초가 지나면 숨김 (0초 = 계속 표시)
-      const sec = p.ingame ? (p.seconds !== undefined ? Number(p.seconds) : o.ingameAuto) || 0 : 0;
+      const sec = p.ingame && p.seconds !== undefined ? Number(p.seconds) || 0 : 0;   // 자동 숨김은 쓰지 않음 (게임 중 화면이 VS 화면과 한 소스라, 숨기면 VS로 돌아가 버림)
       if (sec > 0) { o.ingameUntil = Date.now() + sec * 1000; ingameTimer = setTimeout(() => { S.overlay.ingame = false; S.overlay.ingameUntil = 0; touch(); }, sec * 1000); }
     }
     if (p.anim) { if (!['gacha', 'clash', 'flip'].includes(p.anim)) throw new Error('연출 종류 오류'); o.anim = p.anim; }
@@ -192,7 +262,7 @@ const adminOps = {
   resetAll({ confirm }) {
     if (confirm !== '초기화') throw new Error('확인 문구가 맞지 않습니다.');
     for (const p of Object.values(S.players)) if (p.discord && p.discord.channelId) S.discordTrash.push(p.discord.channelId);
-    const keep = { tournament: S.tournament, tonamelUrl: S.tonamelUrl, settings: S.settings, roster: S.roster, discordTrash: S.discordTrash };
+    const keep = { tournament: S.tournament, tonamelUrl: S.tonamelUrl, settings: S.settings, roster: S.roster, discordTrash: S.discordTrash, breakInfo: S.breakInfo || BREAK0() };
     for (const k of Object.keys(S)) delete S[k];
     Object.assign(S, defaultState(), keep); E.log('대회 초기화');
   },
@@ -218,12 +288,15 @@ async function syncTonamel(url) {
       const mine = byTid(m.id); if (!mine || mine.status === 'done') continue;
       const side = normName(P(mine.p1).name) === normName(m[m.winner]) ? 'p1' : normName(P(mine.p2).name) === normName(m[m.winner]) ? 'p2' : null;
       if (!side) continue;
-      try { E.setWinner(mine.id, side); res.results++; } catch (e) { res.skipped.push(`${m.roundName} 결과: ${e.message}`); }
+      if (S.board && S.board.mid === mine.id && S.board.p1 + S.board.p2 > 0) mine.resultScore = { p1: S.board.p1, p2: S.board.p2 };   // 점수는 프로그램 ③ 점수판에서만 (토나멜 입력용 글이라 토나멜 점수는 안 씀)
+      try { E.setWinner(mine.id, side); if (S.featured === mine.id) igOff(); res.results++;
+        for (const x of S.announce) if (x.type === 'result' && x.data && x.data.matchId === mine.id) x.sent = true;   // 이미 토나멜에 있는 결과라 #경기결과에 다시 안 올림 (ADR 0016)
+      } catch (e) { res.skipped.push(`${m.roundName} 결과: ${e.message}`); }
     }
     // 새로 확정된 대진
     for (const m of t.playable) {
       if (byTid(m.id)) continue;
-      try { E.createMatch({ round: `${m.roundName} #${m.code}`, p1: m.p1, p2: m.p2, tonamelId: m.id, side: m.side }); res.newMatches++; }
+      try { if (is3rd(m.roundName)) prep3rd([m.p1, m.p2]); E.createMatch({ round: `${m.roundName} #${m.code}`, p1: m.p1, p2: m.p2, tonamelId: m.id, side: m.side }); res.newMatches++; }
       catch (e) { res.skipped.push(`${m.roundName} ${m.p1} vs ${m.p2}: ${e.message}`); }
     }
     lastSync = { at: Date.now(), ...res, error: null };
@@ -318,6 +391,7 @@ const server = http.createServer(async (req, res) => {
     }
     // ----- OBS 오버레이 (운영 PC) -----
     if (Pn === '/api/overlay/poll') { const rev = Number(url.searchParams.get('rev')); return waitFor(waiters.overlay, req, () => S.rev !== rev, () => json(res, 200, overlayView())); }
+    if (Pn === '/api/skins') { if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '운영 PC에서만 가능합니다.' }); return json(res, 200, { ok: true, current: skins.current(), list: skins.list() }); }   // 게임 중 점수판 스킨 목록
     // ----- 운영자 -----
     if (Pn.startsWith('/api/admin')) {
       if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '운영 PC에서만 가능합니다.' });
@@ -410,7 +484,11 @@ function extrasText(m) {
 function renderAnnounce(a) {
   const m = a.data && a.data.matchId && S.matches[a.data.matchId];
   if (a.type === 'reveal' && m) { const v = E.matchView(m); return { content: `⚔️ **${m.round}** ${v.p1.name} vs ${v.p2.name} — 증강 공개!`, embeds: [cardEmbed(m.eff.p1, v.p1.name), cardEmbed(m.eff.p2, v.p2.name)] }; }
-  if (a.type === 'result' && m) { const v = E.matchView(m); return { content: `🏁 **${m.round}** ${v[m.winner].name} 승리!` }; }
+  if (a.type === 'result' && m) {   // 예) 🏁 16강 #3 · [샹크스!! 팔이!!!] 레우기 vs [원등룰] 철권고수 · 2 : 1 · 🏆 레우기 승리!  (ADR 0016)
+    const v = E.matchView(m), who = side => `${m.eff && m.eff[side] ? `[${E.cardName(m.eff[side])}] ` : ''}**${v[side].name}**`;
+    const sc = m.resultScore && [m.resultScore.p1, m.resultScore.p2].every(Number.isFinite) ? ` · **${m.resultScore.p1} : ${m.resultScore.p2}**` : '';
+    return { content: `🏁 **${m.round}** · ${who('p1')} vs ${who('p2')}${sc} · 🏆 **${v[m.winner].name}** 승리!` };
+  }
   return null;
 }
 function onButton(id, uid, isStaff) {
