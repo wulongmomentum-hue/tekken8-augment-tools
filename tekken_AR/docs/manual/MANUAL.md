@@ -95,25 +95,83 @@ Tonamel 대진표를 읽어 선수에게 **증강 카드를 나눠 주고**, 디
 
 `start-online.bat`은 기본으로 Cloudflare **무료 임시 터널**을 써요. 켤 때마다 주소가 바뀌고, 가동 보장이 없어 대회 중에 끊길 수 있어요. 끊기면 프로그램이 알아서 다시 열고 선수에게 새 주소를 안내하지만, **내 도메인**이 있으면 주소가 바뀌지 않는 고정 터널을 쓸 수 있어요.
 
-1. 도메인을 사요. 어디서 사도 돼요 (가비아 · 카페24 · Namecheap · Cloudflare 등).
-   - **Cloudflare에서 샀다면** 바로 2번으로.
-   - **다른 곳에서 샀다면** Cloudflare 가입(무료) → **도메인 추가**에 산 도메인을 넣으면 **네임서버 2개**를 알려 줘요. 산 곳의 도메인 관리에서 **네임서버 변경**(가비아: 네임서버 설정, 카페24: 도메인 정보변경 → 네임서버 변경)에 그 2개를 넣어요. 보통 몇 분 ~ 하루 안에 반영되고, Cloudflare가 이메일로 알려 줘요. **대회 직전에 하지 말고 며칠 전에** 해 두세요.
-   - 첫해 할인으로 1년만 쓸 거라면 산 곳에서 **자동 연장을 꺼** 두세요 ("삭제 · 환불"과는 달라요). 만료되면 선수 링크가 안 열리니 `.env`의 두 줄을 지우세요.
-2. [Cloudflare 대시보드](https://dash.cloudflare.com/) → **Networking → Tunnels → Create Tunnel** → 이름(예: `tekken-ar`) → 만들기.
-3. 설치 안내에 나오는 명령어에서 `--token` 뒤의 긴 글자가 **터널 토큰**이에요. 복사해 두세요. (cloudflared를 서비스로 설치하는 명령은 실행하지 않아도 돼요 — 프로그램이 직접 켜요)
-4. 그 터널의 **Routes → Add route → Published application**
-   - Hostname: 서브도메인 `ar`, 도메인은 산 도메인
-   - Service URL: `http://localhost:3200`
-5. `.env`에 두 줄을 넣고 `start-online.bat`을 다시 켜요.
+> 아래 그림은 실제로 설정한 화면이에요. 토큰 · 터널 ID 등 비밀 값은 가렸어요. 내 도메인 자리에 여러분이 산 도메인을 넣으면 돼요.
 
-   ```
-   CF_TUNNEL_TOKEN=복사한-터널-토큰
-   AR_PUBLIC_URL=https://ar.내도메인.com
-   ```
+**① 도메인 사기**
 
-운영 화면 위쪽에 **고정 주소: https://ar.내도메인.com** 이 나오면 성공이에요. 토큰을 지우면 다시 무료 임시 터널로 켜져요.
+어디서 사도 돼요 (가비아 같은 국내 업체, Cloudflare 등). 조건은 하나, **네임서버를 바꿀 수 있어야** 해요.
+- **Cloudflare에서 샀다면** ③으로 건너뛰세요.
+- 첫해 할인으로 1년만 쓸 거라면 산 곳에서 **자동 연장을 꺼** 두세요 ("삭제 · 환불"과는 달라요). 만료되면 선수 링크가 안 열리니 `.env`의 두 줄을 지우세요.
 
-> ⚠ 터널 토큰도 봇 토큰처럼 비밀번호예요. 토큰이 있으면 누구나 내 주소로 터널을 열 수 있어요. 퍼졌다면 대시보드의 그 터널에서 **Rotate token** 하고 `.env`를 바꾸세요.
+**② 도메인을 Cloudflare에 연결 (다른 곳에서 샀을 때)**
+
+1. [Cloudflare 대시보드](https://dash.cloudflare.com/)에 가입(무료) → **Domains → Add domain → Connect an existing domain** → 산 도메인 입력 → **Free** 플랜.
+
+   ![Cloudflare에 도메인 추가](img/12-cf-add-domain.jpg)
+
+2. Cloudflare가 **네임서버 2개**를 알려 줘요. 사람마다 이름이 달라요.
+
+   ![Cloudflare가 알려 주는 네임서버 2개](img/13-cf-nameservers.jpg)
+
+3. 산 곳의 도메인 관리에서 네임서버를 그 2개로 바꿔요.
+    - 가비아: **My가비아 → 도메인 관리 → 도메인 선택 → 네임서버/DNS호스트/DNSSEC → 네임서버 설정**
+    - 다른 업체: 도메인 관리에서 **네임서버 변경(설정)** 메뉴를 찾아 2개를 넣으세요. 메뉴 이름은 업체마다 조금씩 달라요.
+
+   ![가비아 네임서버를 Cloudflare 것으로 바꾼 모습](img/14-gabia-nameserver.jpg)
+
+4. 보통 몇 분 ~ 하루 안에 반영되고, Cloudflare가 이메일로 알려 줘요. 도메인 화면에 아래처럼 나오면 끝이에요. **대회 직전에 하지 말고 며칠 전에** 해 두세요.
+
+   ![Cloudflare 연결 완료](img/15-cf-domain-active.jpg)
+
+**③ 터널 만들기**
+
+1. 대시보드 → **Networking → Tunnels → Create Tunnel** → 이름(예: `tekken-ar`) → 만들기.
+
+   ![터널 만들기](img/16-cf-create-tunnel.jpg)
+
+2. 터널 화면 오른쪽 **Tunnel token** 칸을 눌러 **터널 토큰**을 복사해 두세요.
+   가운데 설치 안내(msi 설치, `cloudflared.exe service install …` 명령)는 **하지 마세요.** 서비스로 설치하면 늘 켜져 있어 프로그램이 켜는 것과 겹쳐요. 프로그램이 필요할 때 직접 켜요.
+
+   ![터널 토큰 복사 (토큰 · 터널 ID는 가렸어요)](img/17-cf-tunnel-token.jpg)
+
+3. 그 터널의 **Routes → Add route → Published application**
+    - Subdomain: `ar`, Domain: 산 도메인
+    - Service URL: **`http://localhost:3200`** (`http://`를 꼭 붙이세요. 빠지면 https로 접속을 시도해 연결이 안 될 수 있어요)
+
+   ![주소 연결 (Route)](img/18-cf-route.jpg)
+
+**④ `.env`에 두 줄 넣기**
+
+`tekken_AR` 폴더의 `.env`에 두 줄을 넣고 `start-online.bat`을 다시 켜요.
+
+```
+CF_TUNNEL_TOKEN=복사한-터널-토큰
+AR_PUBLIC_URL=https://ar.내도메인.com
+```
+
+**⑤ 확인**
+
+검은 창에 **✔ 고정 주소 연결**이 나오고,
+
+![검은 창 — 고정 주소 연결](img/19-console-fixed.jpg)
+
+운영 화면 위쪽에 **고정 주소: https://ar.내도메인.com** 이 나오면 성공이에요. 디스코드 🔗 버튼으로 받는 선수 링크도 이 주소로 바뀌어요.
+
+![운영 화면 — 고정 주소 표시](img/20-admin-fixed.jpg)
+
+Cloudflare의 터널 목록에서도 상태가 **Healthy**로 바뀌어요 (프로그램을 끄면 Down).
+
+![터널 목록 — Healthy](img/22-cf-tunnels-healthy.jpg)
+
+다른 PC(휴대폰 데이터 등)에서 `https://ar.내도메인.com/admin.html`을 열면 아래처럼 막혀야 정상이에요. 운영 화면과 오버레이는 운영 PC에서만 열리고, 선수는 자기 링크로만 들어와요.
+
+![밖에서 운영 화면을 열면 막힘](img/21-outside-blocked.jpg)
+
+토큰을 지우면 다시 무료 임시 터널로 켜져요.
+
+> ⚠ 터널 토큰도 봇 토큰처럼 비밀번호예요. 토큰이 있으면 누구나 내 주소로 터널을 열 수 있어요. 방송 · 캡처에 나오지 않게 하고, 퍼졌다면 대시보드의 그 터널에서 **Rotate token** 하고 `.env`를 바꾸세요.
+>
+> 💡 터널은 **프로그램마다 하나씩** 만드세요 (같은 도메인에 `ar`, `banpick` 처럼 서브도메인만 다르게). 같은 토큰을 두 곳에서 켜면 접속이 두 곳으로 나뉘어 엉뚱한 곳으로 가요. 친구에게 도메인을 빌려줄 때도 **새 터널과 새 서브도메인**을 만들어 주고, 다 쓰면 그 터널을 지우면 돼요.
 
 ## 4. 리허설: 테스트 경기 한 판
 
@@ -257,6 +315,21 @@ OBS → 소스 → **브라우저**, 너비 1920 · 높이 1080 ([처음 시작�
 | 선수 화면이 "사이트에 연결할 수 없음 · DNS_PROBE_FINISHED_NXDOMAIN" | 무료 임시 터널 주소가 바뀌었거나(🔗 버튼을 다시 눌러 새 링크 받기), 새 주소가 퍼지기 전에 열어 "없는 주소"로 기억된 거예요. 1~2분 뒤 새로고침, PC라면 명령 프롬프트에서 `ipconfig /flushdns`, 휴대폰이라면 와이파이를 끄고 데이터로 열어 보세요. 그동안 카드 선택은 디스코드 버튼으로 돼요. 고정 터널이면 이 문제가 없어요 |
 | 검은 창에 `cloudflared: … datagram manager error … buffer space` | 일부 Windows PC에서 cloudflared의 UDP(QUIC) 연결이 끊기는 문제예요. 지금 버전은 기본으로 TCP(http2)를 써서 생기지 않아요. 예전 버전이면 `server.js`를 새로 받아 주세요 |
 | "고정 터널에 연결하지 못했어요" | `.env`의 `CF_TUNNEL_TOKEN`을 다시 복사해 넣었는지, 대시보드의 Service URL이 `http://localhost:3200`인지 |
+| 검은 창에 `공개 채널 알림 실패: 채널을 찾을 수 없습니다 [404/10003: Unknown Channel]`이 계속 나옴 | ⑦의 #증강-공개(선택) 채널을 디스코드에서 지웠는데 ID가 남아 있는 거예요. ⑦에서 그 칸을 비우거나 새 채널 ID를 넣고 **저장**하세요. 지금 버전은 한 번만 알리고 그 채널을 건너뛰어요 |
+
+**그림으로 보는 증상**
+
+선수 화면이 "사이트에 연결할 수 없음 · DNS_PROBE_FINISHED_NXDOMAIN" — 임시 터널 주소가 바뀌었거나 아직 퍼지지 않은 때예요.
+
+![NXDOMAIN 화면](img/23-nxdomain.jpg)
+
+검은 창의 `datagram manager error … buffer space` — 예전 버전의 UDP(QUIC) 끊김이에요. 지금 버전은 TCP(http2)라 나오지 않아요.
+
+![buffer space 오류](img/24-buffer-space.jpg)
+
+`Unknown Channel`이 반복 — 지운 채널 ID가 ⑦에 남아 있을 때예요.
+
+![Unknown Channel 반복](img/25-unknown-channel.jpg)
 
 ---
 
