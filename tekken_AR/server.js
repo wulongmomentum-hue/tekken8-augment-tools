@@ -40,7 +40,10 @@ const deck = JSON.parse(fs.readFileSync(DECK_FILE, 'utf8'));
 const chars = () => JSON.parse(fs.readFileSync(CHAR_FILE, 'utf8'));
 let S;
 try { S = Object.assign(defaultState(), JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'))); } catch { S = defaultState(); }
-S.settings = { ...defaultState().settings, ...S.settings };
+S.settings = { ...defaultState().settings, loserPick: true, bestOf: 3, finalBestOf: 5, ...S.settings };   // loserPick · bestOf: 판 사이 카드 규칙 (ADR 0020)
+// 📺 방송 대진은 운영자가 고른 것만 (ADR 0021). 공용 엔진은 처음 공개된 대진을 자동으로 방송 대진으로 정하므로 되돌린다.
+if (S.featPick === undefined) S.featPick = S.featured || null;
+function pinFeatured() { const want = (S.featPick && S.matches[S.featPick]) ? S.featPick : null; if (S.featPick !== want) S.featPick = want; if (S.featured !== want) S.featured = want; }
 if (!S.discordTrash) S.discordTrash = [];
 const E = createEngine({ deck, chars, state: S });
 let saveT;
@@ -49,7 +52,7 @@ function save() { clearTimeout(saveT); saveT = setTimeout(() => fs.writeFile(STA
 // ---------------- 변경 알림 (롱폴링) ----------------
 const waiters = { admin: new Set(), overlay: new Set(), player: new Set() };
 function touch() {
-  autoReveal();
+  autoReveal(); pinFeatured();
   S.rev++; for (const set of Object.values(waiters)) for (const w of [...set]) w();
   save(); if (bot) bot.kick();
 }
@@ -86,12 +89,21 @@ function autoReveal() {
 
 // ---------------- 보기 ----------------
 const P = id => S.players[id];
+// 운영 화면 대진 목록: 진행 중인 대진은 경기 순서대로 위에, 끝난 대진은 그 아래 최근 것부터 (ADR 0021)
+const liveFirst = list => [...list.filter(m => m.status !== 'done'), ...list.filter(m => m.status === 'done').reverse()];
+// 판에서 져서 '유지 / 새 카드' 선택을 기다리는 선수 (ADR 0020)
+// 대진마다 몇 판: 기본 설정, 결승(그랜드 파이널 포함)은 따로 고를 수 있음 (ADR 0020)
+const isFinalRound = round => /^(결승|그랜드\s*파이널)/.test(String(round || '').trim());
+const bestOfFor = m => (S.settings.finalBestOf && isFinalRound(m.round)) ? S.settings.finalBestOf : (S.settings.bestOf || 3);
+function closeLoserPick(m, why) { const p = loserOf(m); if (p) { p.pending = null; E.log(`${p.name}: 패배 후 선택 닫음 (${why}) — 지금 카드 유지`, p.id); } }
+const loserOf = m => [m.p1, m.p2].map(P).find(p => p && p.pending && p.pending.type === 'loserPick' && p.pending.matchId === m.id) || null;
 function pendingView(p) {
   if (!p.pending) return null;
   const pd = p.pending;
   if (pd.type === 'afterWin') return { type: 'afterWin', options: pd.options, loot: E.cardView(pd.loot), current: E.cardView(p.card), newCard: E.cardView(pd.newCard), from: P(pd.from) ? P(pd.from).name : '' };
   if (pd.type === 'initialPick') return { type: 'initialPick', options: pd.options.map(E.cardView) };
   if (pd.type === 'adopt') return { type: 'adopt', options: pd.options.map(E.cardView) };
+  if (pd.type === 'loserPick') return { type: 'loserPick', keep: pd.keep, options: pd.options.map(E.cardView) };
   return null;
 }
 function playerRow(p) {
@@ -114,7 +126,7 @@ function adminView() {
     rev: S.rev, tournament: S.tournament, tonamelUrl: S.tonamelUrl, autoSync: S.autoSync, settings: S.settings, lastSync, board: S.board || null,
     tiers: deck.tiers, tierCounts: counts, cards: deck.cards.map(c => ({ id: c.id, name: c.name, tier: c.tier, limited: !!c.limited })),
     players: S.order.map(P).filter(Boolean).map(playerRow),
-    matches: S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? E.pendingAsks(m.id) : [] })).reverse(),
+    matches: liveFirst(S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? E.pendingAsks(m.id) : [], loserPending: loserOf(m) ? loserOf(m).name : null }))),
     discard: S.discard.map(E.cardView), removed: S.removed.map(E.cardView), featured: S.featured, overlay: S.overlay, breakInfo: breakView(),
     log: S.log.slice(-60).reverse().map(l => ({ t: l.t, text: l.text })),
     discord: { ...bot.status(), config: bot.publicConfig(), roster: S.roster, unmatched: S.order.map(P).filter(p => p && !idOf(p.name)).map(p => p.name) },
@@ -203,6 +215,9 @@ const adminOps = {
     if (p.probs) { const pr = {}; for (const t of Object.keys(deck.tiers)) pr[t] = Math.max(0, Number(p.probs[t]) || 0); if (!Object.values(pr).some(v => v > 0)) throw new Error('확률이 모두 0입니다.'); s.probs = pr; }
     for (const k of ['eliminatedToDiscard', 'autoReveal', 'doubleElim']) if (p[k] !== undefined) s[k] = !!p[k];
     if (p.initialChoices !== undefined) s.initialChoices = Math.max(1, Math.min(5, Math.round(Number(p.initialChoices) || 3)));
+    if (p.loserPick !== undefined) s.loserPick = !!p.loserPick;
+    if (p.bestOf !== undefined) { const b = Math.round(Number(p.bestOf)); if (![1, 3, 5].includes(b)) throw new Error('몇 판 승부는 1 · 3 · 5 중에서 골라 주세요.'); s.bestOf = b; }
+    if (p.finalBestOf !== undefined) { const b = Math.round(Number(p.finalBestOf)); if (![0, 1, 3, 5].includes(b)) throw new Error('결승 몇 판 승부는 1 · 3 · 5 중에서 골라 주세요.'); s.finalBestOf = b; }   // 0 = 기본과 같음
     S.settings = s;
   },
   addPlayers({ text }) {
@@ -230,16 +245,35 @@ const adminOps = {
     if (errs.length && !n) throw new Error('읽지 못한 줄: ' + errs.join(' / '));
     return { added: n, errors: errs };
   },
-  deleteMatch({ mid }) { const m = S.matches[mid]; if (!m) return; if (m.status === 'done') throw new Error('결과가 입력된 대진은 삭제하지 않습니다 (기록 보존).'); delete S.matches[mid]; S.matchOrder = S.matchOrder.filter(x => x !== mid); if (S.featured === mid) S.featured = null; E.log(`대진 삭제: ${m.round}`); },
+  deleteMatch({ mid }) { const m = S.matches[mid]; if (!m) return; if (m.status === 'done') throw new Error('결과가 입력된 대진은 삭제하지 않습니다 (기록 보존).'); delete S.matches[mid]; S.matchOrder = S.matchOrder.filter(x => x !== mid); if (S.featured === mid) S.featured = null; if (S.featPick === mid) S.featPick = null; E.log(`대진 삭제: ${m.round}`); },
   reveal({ mid, force }) { E.reveal(mid, { force: !!force }); },
-  winner({ mid, side }) { const m = S.matches[mid]; if (m && S.board && S.board.mid === mid && S.board.p1 + S.board.p2 > 0) m.resultScore = { p1: S.board.p1, p2: S.board.p2 }; E.setWinner(mid, side); if (S.featured === mid) igOff(); },   // 결과가 나면 VS 화면(결과)으로
+  winner({ mid, side }) { const m = S.matches[mid]; if (m) closeLoserPick(m, '대진 결과 입력'); if (m && S.board && S.board.mid === mid && S.board.p1 + S.board.p2 > 0) m.resultScore = { p1: S.board.p1, p2: S.board.p2 }; E.setWinner(mid, side); if (S.featured === mid) igOff(); },   // 결과가 나면 VS 화면(결과)으로
   undoWinner({ mid }) { E.undoWinner(mid); if (S.matches[mid]) delete S.matches[mid].resultScore; },
   gm({ mid, action, side, arg }) { E.gmAction(mid, action, side || null, arg); },
   // 경기 중 점수판 점수 (+1/-1). 대진이 바뀌면 0:0부터
-  boardScore({ side, d }) { const m = S.featured && S.matches[S.featured]; if (!m) throw new Error('📺 방송 중인 대진이 없어요.'); if (!['p1', 'p2'].includes(side)) throw new Error('잘못된 요청'); if (!S.board || S.board.mid !== m.id) S.board = { mid: m.id, p1: 0, p2: 0 }; S.board[side] = Math.max(0, Math.min(99, S.board[side] + (Number(d) < 0 ? -1 : 1))); if (Number(d) > 0) E.rerollRandomChar(m.id, `점수 ${S.board.p1}:${S.board.p2}`); },   // 점수가 오르면(새 게임) 운명의 장난 다시 뽑기
+  boardScore({ side, d }) {
+    const m = S.featured && S.matches[S.featured]; if (!m) throw new Error('📺 방송 중인 대진이 없어요.'); if (!['p1', 'p2'].includes(side)) throw new Error('잘못된 요청');
+    if (!S.board || S.board.mid !== m.id) S.board = { mid: m.id, p1: 0, p2: 0 };
+    const up = Number(d) > 0, ls = side === 'p1' ? 'p2' : 'p1';
+    if (up) { const lp = loserOf(m); if (lp) throw new Error(`${lp.name} 님의 패배 후 선택(유지 / 새 카드)을 먼저 마쳐 주세요. 안 되면 "자동 유지".`); }
+    S.board[side] = Math.max(0, Math.min(99, S.board[side] + (up ? 1 : -1)));
+    if (up) {
+      E.rerollRandomChar(m.id, `점수 ${S.board.p1}:${S.board.p2}`);   // 점수가 오르면(새 게임) 운명의 장난 다시 뽑기
+      // 판에서 진 쪽: 다음 판 전에 지금 카드 유지 / 새 카드 2장 중 하나 (대진이 끝나는 판이면 묻지 않음) — ADR 0020
+      const need = Math.ceil(bestOfFor(m) / 2);
+      if (S.settings.loserPick !== false && S.board[side] < need && m.status === 'revealed') { try { E.offerLoserPick(m.id, ls); } catch (e) { E.log(`패배 후 선택을 열지 못함: ${e.message}`); } }
+    } else closeLoserPick(m, '점수 되돌림');   // 점수를 내리면 그 판 때문에 열린 선택은 닫음 (지금 카드 유지)
+  },
+  loserAuto() { const m = S.featured && S.matches[S.featured]; const p = m && loserOf(m); if (!p) throw new Error('패배 후 선택을 기다리는 선수가 없어요.'); E.resolvePending(p.id, 'auto'); },   // 지금 카드 유지로 처리
   boardReset() { const m = S.featured && S.matches[S.featured]; S.board = m ? { mid: m.id, p1: 0, p2: 0 } : null; },
   sideSwap() { S.overlay = { ...S.overlay, sideSwap: !(S.overlay && S.overlay.sideSwap) }; },   // 경기 중 표시 좌우 바꾸기 (철권에서 왼쪽 선수가 2P일 때)
-  feature({ mid }) { if (mid && !S.matches[mid]) throw new Error('대진 없음'); if ((mid || null) !== S.featured) igOff(); S.featured = mid || null; },   // 방송 대진을 바꾸면 VS 화면부터
+  feature({ mid }) {
+    if (mid && !S.matches[mid]) throw new Error('대진 없음');
+    const changed = (mid || null) !== S.featured; if (changed) igOff();
+    // 이미 공개된 대진을 방송에 올리면 공개 직후 연출(모방 · 강제 리롤 · 주사위 · 룰렛)을 처음부터 (연출은 '공개 25초 안'에만 나오므로 다시 재생으로 틀어 줌) — ADR 0021
+    if (changed && mid && S.matches[mid].status === 'revealed') S.overlay = { ...S.overlay, replayAt: Date.now() };
+    S.featured = S.featPick = mid || null;
+  },   // 방송 대진을 바꾸면 VS 화면부터
   setOverlay(p) {
     const o = { ...S.overlay };
     if (p.mode) { if (!['match', 'hidden'].includes(p.mode)) throw new Error('표시 모드 오류'); o.mode = p.mode; }
@@ -289,12 +323,15 @@ async function syncTonamel(url) {
       const side = normName(P(mine.p1).name) === normName(m[m.winner]) ? 'p1' : normName(P(mine.p2).name) === normName(m[m.winner]) ? 'p2' : null;
       if (!side) continue;
       if (S.board && S.board.mid === mine.id && S.board.p1 + S.board.p2 > 0) mine.resultScore = { p1: S.board.p1, p2: S.board.p2 };   // 점수는 프로그램 ③ 점수판에서만 (토나멜 입력용 글이라 토나멜 점수는 안 씀)
-      try { E.setWinner(mine.id, side); if (S.featured === mine.id) igOff(); res.results++;
+      try { closeLoserPick(mine, 'Tonamel 결과'); E.setWinner(mine.id, side); if (S.featured === mine.id) igOff(); res.results++;
         for (const x of S.announce) if (x.type === 'result' && x.data && x.data.matchId === mine.id) x.sent = true;   // 이미 토나멜에 있는 결과라 #경기결과에 다시 안 올림 (ADR 0016)
       } catch (e) { res.skipped.push(`${m.roundName} 결과: ${e.message}`); }
     }
     // 새로 확정된 대진
-    for (const m of t.playable) {
+    // 경기 순서대로 (Tonamel은 1-4 → 1-1처럼 거꾸로 줄 때가 있음): 승자조 → 패자조, 회전, 경기 번호 — ADR 0021
+    const num = c => String(c || '').match(/\d+/g) ? String(c).match(/\d+/g).map(Number) : [];
+    const cmp = (a, b) => (a.side === 'LOSERS') - (b.side === 'LOSERS') || (a.round || 0) - (b.round || 0) || (() => { const x = num(a.code), y = num(b.code); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; })();
+    for (const m of [...t.playable].sort(cmp)) {
       if (byTid(m.id)) continue;
       try { if (is3rd(m.roundName)) prep3rd([m.p1, m.p2]); E.createMatch({ round: `${m.roundName} #${m.code}`, p1: m.p1, p2: m.p2, tonamelId: m.id, side: m.side }); res.newMatches++; }
       catch (e) { res.skipped.push(`${m.roundName} ${m.p1} vs ${m.p2}: ${e.message}`); }
@@ -333,27 +370,76 @@ const bad = new Map();
 const limited = req => { const b = bad.get(clientIP(req)); return b && b.until > Date.now() && b.n >= 30; };
 function fail(req) { const ip = clientIP(req), now = Date.now(); const b = bad.get(ip) && bad.get(ip).until > now ? bad.get(ip) : { n: 0, until: now + 600000 }; b.n++; bad.set(ip, b); }
 
-// ---------------- Cloudflare 터널 ----------------
-const tunnel = { status: ONLINE ? 'starting' : 'off', url: null, message: '' };
-let tunnelProc = null;
+// ---------------- Cloudflare 터널 (ADR 0018) ----------------
+// 무료 임시 터널은 가동 보장이 없어 대회 중에 끊길 수 있다. 끊기면 알아서 다시 열고(새 주소),
+// 선수 채널에 "새 주소 받기" 안내를 보낸다. 디스코드 버튼 진행은 터널과 상관없이 계속된다.
+// 고정 터널 (ADR 0019): .env 에 CF_TUNNEL_TOKEN + AR_PUBLIC_URL 이 있으면 내 도메인 주소로, 없으면 무료 임시 터널로.
+// 토큰은 비밀번호와 같다 — 명령줄이 아니라 환경 변수(TUNNEL_TOKEN)로만 넘기고, 화면 · 로그에 찍지 않는다.
+const FIXED_TOKEN = (process.env.CF_TUNNEL_TOKEN || '').trim();
+const FIXED_URL = (() => { const u = (process.env.AR_PUBLIC_URL || '').trim().replace(/\/+$/, ''); if (!u) return ''; try { const x = new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u); return x.protocol === 'https:' && !x.pathname.replace(/\/$/, '') ? x.origin : 'bad'; } catch { return 'bad'; } })();
+const FIXED = !!FIXED_TOKEN;
+const tunnel = { status: ONLINE ? 'starting' : 'off', url: null, message: '', restarts: 0, fixed: FIXED };
+let tunnelProc = null, tunnelStopping = false, tunnelUpAt = 0, tunnelFails = 0, lastUrl = null, noticedUrl = null, noticeTimer = null;
+const RETRY = [3, 10, 30, 60];   // 다시 열기 전 기다리는 초
 function startTunnel() {
   const cands = [path.join(ROOT, 'cloudflared.exe'), path.join(ROOT, 'cloudflared'),
     path.join(ROOT, '..', 'Tekken_banpick', 'tekken8-banpick', 'cloudflared.exe'), path.join(ROOT, '..', 'Tekken_banpick', 'tekken8-banpick-rooms', 'cloudflared.exe'), 'cloudflared'];
+  if (FIXED && (!FIXED_URL || FIXED_URL === 'bad')) { tunnel.status = 'error'; tunnel.message = '.env의 AR_PUBLIC_URL에 고정 주소를 넣어 주세요 (예: https://ar.내도메인.com).'; console.log('  ✖ ' + tunnel.message); touch(); return; }
   const next = i => {
     const b = cands[i];
     if (!b) { tunnel.status = 'error'; tunnel.message = 'cloudflared 프로그램을 찾을 수 없습니다. README의 "온라인" 항목을 참고하세요.'; console.log('  ✖ ' + tunnel.message); touch(); return; }
     if (b.includes(path.sep) && !fs.existsSync(b)) return next(i + 1);
-    const pr = spawn(b, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true });
-    let started = false;
+    const pr = FIXED
+      ? spawn(b, ['tunnel', '--no-autoupdate', 'run'], { windowsHide: true, env: { ...process.env, TUNNEL_TOKEN: FIXED_TOKEN } })
+      : spawn(b, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true });
+    let started = false, registered = false;
     pr.on('error', e => { if (!started && e.code === 'ENOENT') next(i + 1); else { tunnel.status = 'error'; tunnel.message = e.message; touch(); } });
-    const onData = d => { started = true; const m = String(d).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && tunnel.url !== m[0]) { tunnel.url = m[0]; tunnel.status = 'up'; console.log(`  ✔ 온라인 주소 발급: ${tunnel.url}`); touch(); } };
+    const onData = d => {
+      started = true; const t = String(d);
+      if (FIXED) { if (/Registered tunnel connection/i.test(t)) { registered = true; if (tunnel.url !== FIXED_URL) tunnelUp(FIXED_URL); } return; }
+      const m = t.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && tunnel.url !== m[0]) tunnelUp(m[0]);
+    };
     pr.stdout.on('data', onData); pr.stderr.on('data', onData);
-    pr.on('exit', code => { if (started) { tunnel.status = 'error'; tunnel.url = null; tunnel.message = `터널이 종료되었습니다 (코드 ${code}). 서버를 다시 실행하세요.`; touch(); } });
+    pr.on('exit', code => {
+      if (tunnelProc !== pr) return;
+      tunnelProc = null; tunnel.url = null;
+      if (tunnelStopping || !started) { if (!started && !tunnelStopping) { tunnel.status = 'error'; tunnel.message = `cloudflared가 바로 종료되었습니다 (코드 ${code}).`; touch(); } return; }
+      if (tunnelUpAt && Date.now() - tunnelUpAt > 120000) tunnel.restarts = 0;   // 한동안 잘 버텼으면 대기 시간 처음부터
+      const wait = RETRY[Math.min(tunnel.restarts, RETRY.length - 1)]; tunnel.restarts++;
+      tunnel.status = 'restarting';
+      tunnel.message = FIXED && !registered
+        ? `고정 터널에 연결하지 못했어요. .env의 CF_TUNNEL_TOKEN과 인터넷을 확인하세요 — ${wait}초 뒤 다시 시도합니다.`
+        : `터널이 끊겨서 ${wait}초 뒤 다시 엽니다 (${tunnel.restarts}번째). 디스코드 버튼 진행은 그대로 됩니다.`;
+      console.log('  ⚠ ' + tunnel.message); touch();
+      setTimeout(() => { if (!tunnelStopping) { tunnel.status = 'starting'; touch(); startTunnel(); } }, wait * 1000);
+    });
     tunnelProc = pr;
   };
   next(0);
 }
-const stopTunnel = () => { try { tunnelProc && tunnelProc.kill(); } catch {} };
+function tunnelUp(url) {
+  tunnel.url = url; tunnel.status = 'up'; tunnel.message = ''; tunnelUpAt = Date.now(); tunnelFails = 0;
+  console.log(FIXED ? `  ✔ 고정 주소 연결: ${url}` : `  ✔ 온라인 주소 발급: ${url}`);
+  if (lastUrl && lastUrl !== url) {   // 주소가 바뀜 → 20초 버틴 주소만 남아 있는 선수에게 안내 (연달아 끊기면 마지막 주소 하나만)
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => {
+      if (tunnel.url !== url || noticedUrl === url) return;
+      noticedUrl = url;
+      S.order.map(P).filter(p => p && p.status !== 'eliminated').forEach(p => E.notify(p.id, 'newLink', {}));
+      E.log('온라인 주소가 바뀌어 선수 채널에 새 주소 안내를 보냄'); touch();
+    }, 20000);
+  }
+  lastUrl = url; touch();
+}
+// 프로세스는 살아 있는데 주소가 안 열리는 경우: 1분마다 자기 주소로 확인, 3번 연속 실패하면 터널을 다시 연다
+setInterval(async () => {
+  if (!ONLINE || !tunnel.url || !tunnelProc || Date.now() - tunnelUpAt < 60000) return;
+  let ok = false;
+  try { const r = await fetch(tunnel.url + '/favicon.ico', { signal: AbortSignal.timeout(15000), cache: 'no-store' }); ok = r.status < 500; } catch {}
+  tunnelFails = ok ? 0 : tunnelFails + 1;
+  if (tunnelFails >= 3) { console.log('  ⚠ 온라인 주소가 3분째 열리지 않아 터널을 다시 엽니다.'); tunnelFails = 0; try { tunnelProc.kill(); } catch {} }
+}, 60000).unref();
+const stopTunnel = () => { tunnelStopping = true; try { tunnelProc && tunnelProc.kill(); } catch {} };
 process.on('exit', stopTunnel);
 ['SIGINT', 'SIGTERM', 'SIGHUP'].forEach(s => process.on(s, () => { stopTunnel(); process.exit(0); }));
 const publicBase = () => tunnel.url || null;
@@ -465,8 +551,14 @@ function renderEvent(p, ev) {
     return { content: '🏆 **승리를 축하합니다!** 다음 대진이 공개되기 전에 하나를 골라 주세요. (한 번 고르면 되돌릴 수 없어요)',
       embeds: [cardEmbed(p.card, '✋ 지금 내 카드'), ...(d.loot ? [cardEmbed(d.loot, '🏴‍☠️ 약탈할 수 있는 카드')] : []), ...(d.newCard ? [cardEmbed(d.newCard, '🎁 새로 받을 수 있는 카드')] : [])], components: [{ type: 1, components: comps }] };
   }
+  if (ev.type === 'loserPick') return { content: '😤 **이번 판은 졌어요.** 다음 판 전에 카드를 정해 주세요 — 지금 카드를 **유지**하거나 **새 카드**로 바꿀 수 있어요. 바꾸면 대진이 다시 공개돼요.',
+    embeds: d.options.map(id => cardEmbed(id, id === (p.pending && p.pending.keep) ? '✋ 지금 카드' : '🎁 새 카드')),
+    components: [{ type: 1, components: d.options.map(id => btn((id === (p.pending && p.pending.keep) ? `✋ 유지 — ${E.cardName(id)}` : `🎁 ${E.cardName(id)}`).slice(0, 78), `ar:lose:${p.id}:${id}`, id === (p.pending && p.pending.keep) ? 3 : 1)) }] };
   if (ev.type === 'adopt') return { content: '🐶 **너 입양** — 버림 더미에서 나온 카드 중 하나를 골라 주세요. 고르면 그 증강이 됩니다.', embeds: d.options.map(id => cardEmbed(id)), components: [{ type: 1, components: d.options.map(id => btn(E.cardName(id).slice(0, 70), `ar:adopt:${p.id}:${id}`)) }] };
-  if (ev.type === 'ask') return { content: `✍ **공개 후 입력할 차례예요 — ${d.title}**\n아래 버튼으로 개인 화면을 열어 입력해 주세요. 입력이 끝나야 경기 결과를 넣을 수 있어요.`, components: [linkRow(p)] };
+  if (ev.type === 'ask') return publicBase()
+    ? { content: `✍ **공개 후 입력할 차례예요 — ${d.title}**\n아래 버튼으로 개인 화면을 열어 입력해 주세요. 화면이 안 열리면 **운영진에게 입력할 내용을 알려 주세요** (운영진이 대신 넣어요). 입력이 끝나야 경기 결과를 넣을 수 있어요.`, components: [linkRow(p)] }
+    : { content: `✍ **공개 후 입력할 차례예요 — ${d.title}**\n**운영진에게 입력할 내용을 알려 주세요.** 운영진이 대신 넣어요. 입력이 끝나야 경기 결과를 넣을 수 있어요.` };
+  if (ev.type === 'newLink') return { content: '🔗 개인 화면 주소가 바뀌었어요. 화면이 멈췄다면 아래 버튼으로 새 주소를 받으세요. (카드 선택 버튼은 이 채널에서 그대로 쓸 수 있어요)', components: [linkRow(p)] };
   if (ev.type === 'adoptEmpty') return { content: '📭 **너 입양** — 버림 더미가 비어서 가져올 수 있는 증강이 없습니다. 이번 대진은 증강 없이 진행해요.' };
   if (ev.type === 'eliminated') return { content: '수고하셨습니다! 이번 대회에서 탈락했습니다. 응원해 주셔서 감사합니다 🙏' };
   if (ev.type === 'link') return { content: '🔑 개인 화면 링크가 재발급되었습니다. 아래 버튼으로 새 링크를 받으세요.', components: [linkRow(p)] };
@@ -498,7 +590,9 @@ function onButton(id, uid, isStaff) {
   if (!mine && !isStaff) return { content: '본인만 누를 수 있는 버튼입니다.' };
   if (action === 'link') {
     const base = publicBase();
-    if (!base) return { content: '⚠ 지금은 서버가 온라인 모드가 아니라 개인 화면을 열 수 없습니다. 이 채널의 메시지로 진행하면 됩니다.' };
+    if (!base) return { content: ONLINE
+      ? '⏳ 개인 화면 주소를 다시 여는 중이에요. 30초쯤 뒤에 다시 눌러 주세요. 카드 선택은 이 채널 버튼으로 계속할 수 있고, 입력할 것이 있으면 운영진에게 알려 주세요.'
+      : '⚠ 지금은 개인 화면을 쓰지 않는 모드예요. 이 채널의 버튼으로 진행하고, 입력할 것이 있으면 운영진에게 알려 주세요.' };
     return { content: `${mine ? '' : `(운영진) ${p.name} 님의 화면\n`}🔗 ${base}/player.html?p=${p.id}&key=${p.key}\n이 링크는 **본인 전용**입니다. 다른 사람에게 공유하지 마세요.` };
   }
   if (action === 'win') {
@@ -512,6 +606,13 @@ function onButton(id, uid, isStaff) {
     if (!p.pending || p.pending.type !== 'initialPick') return { content: '이미 첫 증강을 골랐습니다.' };
     E.resolvePending(p.id, arg); touch();
     return { content: `선택 완료: **${E.cardName(p.card)}** — 대진 상대가 정해지면 서로 공개됩니다.` };
+  }
+  if (action === 'lose') {
+    if (!mine) return { content: '선택은 선수 본인만 할 수 있습니다. 운영진은 대시보드에서 "자동 유지"로 처리해 주세요.' };
+    if (!p.pending || p.pending.type !== 'loserPick') return { content: '이미 선택을 마쳤거나 선택할 것이 없습니다.' };
+    const keep = arg === p.pending.keep;
+    E.resolvePending(p.id, arg); touch();
+    return { content: keep ? `선택 완료: **유지** — ${E.cardName(p.card)}` : `선택 완료: **${E.cardName(p.card)}** 로 바꿨어요. 대진이 다시 공개됩니다.` };
   }
   if (action === 'adopt') {
     if (!mine) return { content: '선택은 선수 본인만 할 수 있습니다.' };
@@ -533,6 +634,6 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`  ▸ 운영자 대시보드  http://localhost:${PORT}/admin.html`);
   console.log(`  ▸ OBS 오버레이     http://localhost:${PORT}/overlay.html  (브라우저 소스 1920x1080)`);
   bot.start(); scheduleSync();
-  if (ONLINE) { console.log('  ▸ 온라인 주소를 받는 중... (10초 정도)'); startTunnel(); }
+  if (ONLINE) { console.log(FIXED ? '  ▸ 고정 터널에 연결하는 중...' : '  ▸ 온라인 주소를 받는 중... (10초 정도)'); startTunnel(); }
   else console.log('  ▸ 선수 개인 화면 링크가 필요하면 start-online.bat 으로 실행하세요 (디스코드 버튼만 쓸 거면 필요 없음)\n');
 });

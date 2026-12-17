@@ -58,6 +58,7 @@ const FX = (() => {
   function preReveal(v) {
     const m = v.match, ex = m.extras || {};
     showEff = !v.overlay || v.overlay.showEffect !== false;
+    if (v.overlay && v.overlay.replayAt && Date.now() - v.overlay.replayAt < 15000) forceFresh = true;   // 다시 재생(📺 늦게 올림 포함)이면 공개 전 앞면부터 다시
     if (!fresh(m)) return;
     if (ex.forceReroll && ex.forceReroll.before) for (const s of ['p1', 'p2']) setFront(s, ex.forceReroll.before[s]);
     for (const s of ['p1', 'p2']) { const mm = ex['mimic_' + s]; if (mm && mm.from) setFront(s, mm.from); }

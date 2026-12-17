@@ -29,6 +29,7 @@ Tonamel 대진표를 읽어 선수들에게 **증강 카드를 랜덤으로 나�
    - ⚠ `.env`는 다른 사람에게 보내거나 GitHub에 올리지 마세요. 유출되면 Developer Portal에서 **Reset Token**
    - 디스코드에 **증강 채널용 카테고리**를 하나 만들어 둡니다 (카테고리당 채널 최대 50개 — 선수가 많으면 주의)
 3. 개인 화면 링크까지 쓰려면 cloudflared가 필요합니다. 밴픽 폴더(`Downloads\Tekken_banpick\tekken8-banpick\cloudflared.exe`)에 있으면 자동으로 찾습니다
+   - 내 도메인이 있으면 주소가 바뀌지 않는 **고정 터널**도 쓸 수 있어요: `.env`에 `CF_TUNNEL_TOKEN` · `AR_PUBLIC_URL` (매뉴얼 "선수 개인 화면 주소 고정하기", ADR 0019)
 
 ## 대회 날
 1. **`start-online.bat`** 실행 (디스코드 버튼만 쓸 거면 `start.bat`도 됩니다)

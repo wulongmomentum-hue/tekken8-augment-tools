@@ -45,6 +45,10 @@
       <div class="row"><label><input type="checkbox" id="autoReveal"> 대진이 확정되면 자동 공개 (승리 후 선택이 끝난 뒤)</label></div>
       <div class="row"><label><input type="checkbox" id="elimDiscard"> 탈락한 선수의 카드도 버림 더미로 (약탈되지 않은 경우)</label></div>
       <div class="row"><label><input type="checkbox" id="doubleElim"> 더블 엘리미네이션 (승자조에서 진 선수는 탈락하지 않음)</label></div>
+      <div class="row"><label>대진마다 <select id="bestOf"><option value="1">단판</option><option value="3">3판 2선승</option><option value="5">5판 3선승</option></select></label>
+        <label><input type="checkbox" id="finalBo"> 결승은 <select id="finalBestOf"><option value="3">3판 2선승</option><option value="5">5판 3선승</option><option value="1">단판</option></select></label>
+        <label><input type="checkbox" id="loserPick"> 판에서 진 선수가 다음 판 전에 카드 유지 / 새 카드 2장 중 선택</label></div>
+      <div class="sub">점수판 <b>+</b>를 누르면 진 쪽 선수 채널에 선택 버튼이 가요. 대진이 끝나는 판에서는 묻지 않아요 (그때는 이긴 선수의 승리 후 선택). 결승 체크는 대진 이름이 "결승" · "그랜드 파이널"인 대진에 적용돼요.</div>
     </div>
 
     <!-- ③ 대진 -->
@@ -149,8 +153,8 @@ const TIERS = () => V ? V.tiers : {};
 function render(v) {
   V = v;
   $('#title').textContent = v.tournament + ' · 운영';
-  $('#mode').textContent = v.mode === 'online' ? (v.tunnel.url ? '온라인: ' + v.tunnel.url : '온라인 주소 받는 중… ' + (v.tunnel.message || '')) : '이 PC 전용 (개인 화면 링크 없음)';
-  $('#mode').className = 'badge ' + (v.mode === 'online' && v.tunnel.url ? 'ok' : v.tunnel.status === 'error' ? 'bad' : '');
+  $('#mode').textContent = v.mode === 'online' ? (v.tunnel.url ? (v.tunnel.fixed ? '고정 주소: ' : '온라인: ') + v.tunnel.url : v.tunnel.status === 'restarting' ? '⚠ ' + v.tunnel.message : '온라인 주소 받는 중… ' + (v.tunnel.message || '')) : '이 PC 전용 (개인 화면 링크 없음)';
+  $('#mode').className = 'badge ' + (v.mode === 'online' && v.tunnel.url ? 'ok' : v.tunnel.status === 'error' || v.tunnel.status === 'restarting' ? 'bad' : '');
   const ds = v.discord; $('#botBadge').textContent = '디스코드: ' + ({ ready: '연결됨', connecting: '연결 중', error: '오류', off: '꺼짐' }[ds.status] || ds.status);
   $('#botBadge').className = 'badge ' + (ds.status === 'ready' ? 'ok' : ds.status === 'error' ? 'bad' : '');
   if (document.activeElement !== $('#tUrl')) $('#tUrl').value = v.tonamelUrl || '';
@@ -164,7 +168,7 @@ function render(v) {
     $('#probs').dataset.init = 1; sumProbs();
   }
   if (document.activeElement !== $('#initN')) $('#initN').value = v.settings.initialChoices || 3;
-  $('#autoReveal').checked = v.settings.autoReveal; $('#elimDiscard').checked = v.settings.eliminatedToDiscard; $('#doubleElim').checked = v.settings.doubleElim;
+  $('#autoReveal').checked = v.settings.autoReveal; $('#loserPick').checked = v.settings.loserPick !== false; $('#bestOf').value = String(v.settings.bestOf || 3); $('#finalBo').checked = !!v.settings.finalBestOf; $('#finalBestOf').value = String(v.settings.finalBestOf || 5); $('#finalBestOf').disabled = !v.settings.finalBestOf; $('#elimDiscard').checked = v.settings.eliminatedToDiscard; $('#doubleElim').checked = v.settings.doubleElim;
   renderMatches(v); renderPlayers(v);
   $('#discardN').textContent = v.discard.length + '장';
   $('#discard').innerHTML = v.discard.map((c, i) => `<div title="클릭: 버림 더미에서 빼기" data-act="takeDiscard" data-i="${i}" style="cursor:pointer">${cardHTML(c, { size: 'mini', noEffect: true })}</div>`).join('') || '<span class="sub">비어 있음</span>';
@@ -225,7 +229,7 @@ function renderMatches(v) {
           ${m.status !== 'done' ? `<button class="small danger" data-act="deleteMatch" data-mid="${m.id}">삭제</button>` : ''}
         </div></div>
       <div class="vs">${side('p1')}<div class="mid">VS</div>${side('p2')}</div>
-      ${v.featured === m.id && m.status === 'revealed' ? (() => { const b = v.board && v.board.mid === m.id ? v.board : { p1: 0, p2: 0 }; const pm = s => `<button class="small" data-act="boardScore" data-side="${s}" data-d="-1">−</button><button class="small" data-act="boardScore" data-side="${s}" data-d="1">+</button>`; return `<div class="row" style="align-items:center"><span class="sub">📊 경기 중 점수판 (방송용, 토나멜과 별개)</span> <b>${esc(m.p1.name)}</b> ${pm('p1')} <b style="font-size:20px">${b.p1} : ${b.p2}</b> ${pm('p2')} <b>${esc(m.p2.name)}</b> <button class="small" data-act="boardReset">0:0</button></div>`; })() : ''}
+      ${v.featured === m.id && m.status === 'revealed' ? (() => { const b = v.board && v.board.mid === m.id ? v.board : { p1: 0, p2: 0 }; const pm = s => `<button class="small" data-act="boardScore" data-side="${s}" data-d="-1">−</button><button class="small" data-act="boardScore" data-side="${s}" data-d="1">+</button>`; return `<div class="row" style="align-items:center"><span class="sub">📊 경기 중 점수판 (방송용, 토나멜과 별개)</span> <b>${esc(m.p1.name)}</b> ${pm('p1')} <b style="font-size:20px">${b.p1} : ${b.p2}</b> ${pm('p2')} <b>${esc(m.p2.name)}</b> <button class="small" data-act="boardReset">0:0</button></div>${m.loserPending ? `<div class="row" style="align-items:center"><span class="badge warn">😤 ${esc(m.loserPending)} 님이 다음 판 카드를 고르는 중 (유지 / 새 카드)</span> <button class="small" data-act="loserAuto" title="선수가 못 고르면 지금 카드 유지로 처리">자동 유지</button></div>` : ''}`; })() : ''}
       ${extras.length ? `<div class="row">${extras.join(' · ')}</div>` : ''}
       ${(m.askList || []).length ? `<div data-askmid="${m.id}"><div class="sub">✍ 공개 후 입력 대기 — 선수가 개인 화면에서 입력해요. 못 하면 여기서 대신 입력하세요. <button class="small" data-act="skipAsks" data-mid="${m.id}">건너뛰기</button></div>${AsksUI.html(m.askList, { onBehalf: true })}</div>` : ''}
       ${m.notes.length ? `<div class="notes">${m.notes.map(n => `<div>${esc(n)}</div>`).join('')}</div>` : ''}
@@ -257,7 +261,7 @@ document.addEventListener('click', e => {
   const A = {
     reveal: () => run(() => act('reveal', { mid: d.mid, force: !!d.force }), '공개했습니다'),
     igShow: () => run(() => act('setOverlay', { ingame: true }), '게임 중 화면으로 바꿨습니다'),
-    sideSwap: () => run(() => act('sideSwap')), boardScore: () => run(() => act('boardScore', { side: d.side, d: Number(d.d) })), boardReset: () => run(() => act('boardReset')),
+    sideSwap: () => run(() => act('sideSwap')), boardScore: () => run(() => act('boardScore', { side: d.side, d: Number(d.d) })), boardReset: () => run(() => act('boardReset')), loserAuto: () => run(() => act('loserAuto')),
     igHide: () => run(() => act('setOverlay', { ingame: false }), 'VS 화면으로 돌아왔습니다'),
     winner: () => confirm(`${b.textContent.trim()} — 결과를 입력할까요?`) && run(() => act('winner', { mid: d.mid, side: d.side }), '결과 입력 → 승자에게 선택을 보냈습니다'),
     undoWinner: () => confirm('결과를 취소할까요?') && run(() => act('undoWinner', { mid: d.mid }), '취소했습니다'),
@@ -289,7 +293,10 @@ $('#addMatches').onclick = () => run(() => act('pasteMatches', { text: $('#paste
 $('#saveName').onclick = () => run(() => act('setTournament', { name: $('#tName').value }), '저장했습니다');
 $('#probs').addEventListener('input', sumProbs);
 $('#saveProbs').onclick = () => { const probs = {}; document.querySelectorAll('#probs input').forEach(i => probs[i.dataset.tier] = Number(i.value) || 0); run(() => act('setSettings', { probs }), '확률을 저장했습니다'); };
-for (const [id, k] of [['autoReveal', 'autoReveal'], ['elimDiscard', 'eliminatedToDiscard'], ['doubleElim', 'doubleElim']]) $('#' + id).onchange = e => run(() => act('setSettings', { [k]: e.target.checked }));
+for (const [id, k] of [['autoReveal', 'autoReveal'], ['elimDiscard', 'eliminatedToDiscard'], ['doubleElim', 'doubleElim'], ['loserPick', 'loserPick']]) $('#' + id).onchange = e => run(() => act('setSettings', { [k]: e.target.checked }));
+$('#bestOf').onchange = e => run(() => act('setSettings', { bestOf: Number(e.target.value) }));
+$('#finalBo').onchange = e => run(() => act('setSettings', { finalBestOf: e.target.checked ? Number($('#finalBestOf').value) || 5 : 0 }));
+$('#finalBestOf').onchange = e => run(() => act('setSettings', { finalBestOf: Number(e.target.value) }));
 $('#assignAll').onclick = () => run(() => act('assignAll'), r => `${r.result}명에게 첫 증강 후보를 보냈습니다`);
 $('#saveInitN').onclick = () => run(() => act('setSettings', { initialChoices: Number($('#initN').value) }), '저장했습니다');
 document.querySelectorAll('[data-ov]').forEach(b => b.onclick = () => copyText(`http://localhost:${location.port}/${b.dataset.ov}`));
