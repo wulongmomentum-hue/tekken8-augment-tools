@@ -148,7 +148,7 @@ function createBot(ctx) {
   }
 
   // ---------------- 동기화 (채널 생성, 알림 전송) ----------------
-  let chain = Promise.resolve(), queued = false;
+  let chain = Promise.resolve(), queued = false; const badChan = new Set();   // 찾을 수 없는 공개 채널 (설정을 다시 저장하면 초기화)
   function kick() { if (queued) return; queued = true; setTimeout(() => { queued = false; chain = chain.then(sync).catch(e => console.log('  ✖ 디스코드 동기화 오류:', e.message)); }, 400); }
   setInterval(kick, 20000).unref();
   const post = (cid, body) => api('POST', `/channels/${cid}/messages`, { allowed_mentions: { parse: [] }, ...body });
@@ -170,7 +170,18 @@ function createBot(ctx) {
     for (const a of S.announce.filter(x => !x.sent)) {
       const cid = a.type === 'result' ? cfg.publicChannelId : a.type === 'reveal' ? cfg.revealChannelId : '';
       const body = isId(cid) ? ctx.renderAnnounce(a) : null;
-      if (body) { try { await post(cid, body); } catch (e) { console.log('  ✖ 공개 채널 알림 실패:', e.message); break; } }
+      if (body) {
+        try { await post(cid, body); }
+        catch (e) {
+          // 없는 채널 · 볼 수 없는 채널(지워졌거나 다른 서버의 ID): 다시 보내도 소용없으니 이 알림은 건너뛰고, 채널마다 한 번만 알림
+          if (e.code === 10003 || e.code === 50001 || e.status === 404) {
+            const which = a.type === 'result' ? '#경기결과' : '증강 공개';
+            if (!badChan.has(cid)) { badChan.add(cid); console.log(`  ✖ ${which} 채널을 찾을 수 없습니다 — ⑦ 디스코드 봇에서 채널 ID를 확인하세요 (그동안 이 채널 알림은 건너뜀)`); st.problems = [...(st.problems || []), `${which} 채널을 찾을 수 없습니다 (지워졌거나 다른 서버의 채널). 채널 ID를 다시 넣고 저장하세요.`]; ctx.changed(); }
+            a.sent = true; a.skipped = true; dirty = true; continue;
+          }
+          console.log('  ✖ 공개 채널 알림 실패:', e.message); break;   // 일시적인 오류는 다음 동기화 때 다시
+        }
+      }
       a.sent = true; dirty = true;
     }
     if (dirty) ctx.save();
@@ -208,7 +219,7 @@ function createBot(ctx) {
     const next = { ...cfg };
     for (const k of ['guildId', 'categoryId', 'staffRoleId', 'publicChannelId', 'revealChannelId']) if (p[k] !== undefined) { const v = String(p[k]).trim(); if (v && !isId(v)) throw new Error(`ID 형식이 아닙니다: ${v}`); next[k] = v; }
     if (p.enabled !== undefined) next.enabled = !!p.enabled;
-    cfg = next; fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2));
+    cfg = next; fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2)); badChan.clear();
     stop(); start();
   }
   const publicConfig = () => ({ ...cfg, tokenSet: !!token() });

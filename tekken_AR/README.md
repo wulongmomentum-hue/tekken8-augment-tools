@@ -15,7 +15,7 @@ Tonamel 대진표를 읽어 선수들에게 **증강 카드를 랜덤으로 나�
 | `engine.js` | 대회 규칙 (카드 뽑기, 공개, 승리 후 선택, 버림 더미, 한정 카드) |
 | `discord-bot.js` | 디스코드 봇 (선수별 비공개 채널, 버튼) |
 | `tonamel.js` | Tonamel 대진 가져오기 (밴픽 프로그램과 같은 코드) |
-| `data/augments.json` | **증강 카드 53장** (스프레드시트 내용). 카드를 고치면 서버를 다시 실행하세요 |
+| `data/augments.json` | **증강 카드 56장** (전체 목록: 저장소 맨 위 `증강-목록.md`). 카드를 고치면 서버를 다시 실행하세요 |
 | `public/admin.html` · `player.html` | 운영자 대시보드 · 선수 개인 화면 |
 | `public/overlay-vs.html` · `overlay.html` | OBS 오버레이 (VS 화면 → 게임 중 화면 · 투명 공개) |
 | `public/sfx.js` | 오버레이 효과음 (Web Audio 합성) |

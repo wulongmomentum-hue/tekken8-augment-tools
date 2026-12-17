@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const dnsp = require('dns').promises;
 
 const ROOT = __dirname;
 loadEnv(path.join(ROOT, '.env'));   // .env → process.env (봇 토큰 등 비밀 정보)
@@ -389,15 +390,27 @@ function startTunnel() {
     const b = cands[i];
     if (!b) { tunnel.status = 'error'; tunnel.message = 'cloudflared 프로그램을 찾을 수 없습니다. README의 "온라인" 항목을 참고하세요.'; console.log('  ✖ ' + tunnel.message); touch(); return; }
     if (b.includes(path.sep) && !fs.existsSync(b)) return next(i + 1);
+    // 연결 방식: 기본 http2(TCP). cloudflared 기본값인 QUIC(UDP)은 일부 Windows PC · 네트워크에서
+    // "wsasendto: … lacked sufficient buffer space" 오류로 끊긴다 (ADR 0018). .env 의 AR_TUNNEL_PROTOCOL=quic 으로 되돌릴 수 있음.
+    const proto = /^(quic|http2|auto)$/i.test(process.env.AR_TUNNEL_PROTOCOL || '') ? process.env.AR_TUNNEL_PROTOCOL.toLowerCase() : 'http2';
     const pr = FIXED
-      ? spawn(b, ['tunnel', '--no-autoupdate', 'run'], { windowsHide: true, env: { ...process.env, TUNNEL_TOKEN: FIXED_TOKEN } })
-      : spawn(b, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true });
-    let started = false, registered = false;
+      ? spawn(b, ['tunnel', '--no-autoupdate', '--protocol', proto, 'run'], { windowsHide: true, env: { ...process.env, TUNNEL_TOKEN: FIXED_TOKEN } })
+      : spawn(b, ['tunnel', '--no-autoupdate', '--protocol', proto, '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true });
+    let started = false, registered = false, seen = null, errs = [];
+    // 1분이 지나도 주소를 못 받으면 다시 시도 (Cloudflare 무료 터널 서비스가 잠깐 안 될 때가 있음)
+    const giveUp = setTimeout(() => { if (tunnelProc === pr && !seen && !registered) { console.log('  ⚠ 1분 동안 온라인 주소를 받지 못해 cloudflared를 다시 켭니다.'); try { pr.kill(); } catch {} } }, 60000);
+    pr.on('exit', () => clearTimeout(giveUp));
     pr.on('error', e => { if (!started && e.code === 'ENOENT') next(i + 1); else { tunnel.status = 'error'; tunnel.message = e.message; touch(); } });
     const onData = d => {
       started = true; const t = String(d);
+      // cloudflared가 주소를 못 받는 이유를 운영 화면 · 검은 창에 보여 줌 (ERR 줄만, 토큰이 들어갈 수 있는 줄은 숨김)
+      for (const line of t.split(/\r?\n/)) {
+        if (!/\bERR\b|failed|error/i.test(line) || /token/i.test(line) || /context canceled|ended abruptly/i.test(line)) continue;   // 브라우저가 요청 도중 닫힌 것 — 정상
+        const msg = line.replace(/^\S+\s+(ERR|WRN|INF)\s+/, '').trim().slice(0, 200);
+        if (msg && !errs.includes(msg)) { errs.push(msg); errs = errs.slice(-2); console.log('  ⚠ cloudflared: ' + msg); if (!tunnel.url) { tunnel.message = 'cloudflared: ' + errs.join(' / '); touch(); } }
+      }
       if (FIXED) { if (/Registered tunnel connection/i.test(t)) { registered = true; if (tunnel.url !== FIXED_URL) tunnelUp(FIXED_URL); } return; }
-      const m = t.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && tunnel.url !== m[0]) tunnelUp(m[0]);
+      const m = t.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && tunnel.url !== m[0] && seen !== m[0]) { seen = m[0]; tunnelFound(m[0], pr); }
     };
     pr.stdout.on('data', onData); pr.stderr.on('data', onData);
     pr.on('exit', code => {
@@ -417,6 +430,30 @@ function startTunnel() {
   };
   next(0);
 }
+// 공용 DNS(1.1.1.1 · 8.8.8.8)로 주소가 인터넷에 퍼졌는지 확인 (ADR 0018).
+// 'yes' 퍼짐 · 'no' 없는 주소(NXDOMAIN) · 'unknown' 공용 DNS에 못 물어봄(막힌 네트워크 등) — 이 PC의 DNS 기억(캐시)과 상관없이 판단한다.
+const pubDNS = new dnsp.Resolver({ timeout: 4000, tries: 2 }); pubDNS.setServers(['1.1.1.1', '8.8.8.8']);
+async function publicDNS(host) {
+  const ask = async h => { try { const a = await pubDNS.resolve4(h); return a.length ? 'yes' : 'no'; } catch (e) { return e.code === 'ENOTFOUND' || e.code === 'ENODATA' ? 'no' : 'unknown'; } };
+  const r = await ask(host);
+  if (r !== 'no') return r;
+  // 공용 DNS를 막거나 가로채는 네트워크에서는 멀쩡한 주소도 "없음"이 나온다 → 잘 알려진 주소로 한 번 확인
+  return (await ask('cloudflare.com')) === 'yes' ? 'no' : 'unknown';
+}
+// 임시 터널의 새 주소는 몇십 초 뒤에야 인터넷에 퍼진다. 그 전에 링크를 열면 선수 PC · 통신사에 "없는 주소"로 한동안 기억돼
+// 안 열리므로(DNS_PROBE_FINISHED_NXDOMAIN), 퍼진 걸 확인한 뒤에 링크를 나눠 준다 (최대 90초 기다림).
+async function tunnelFound(url, pr) {
+  if (FIXED) return tunnelUp(url);
+  tunnel.status = 'starting'; tunnel.message = '새 주소가 인터넷에 퍼지기를 기다리는 중… (보통 10~40초)'; touch();
+  const host = new URL(url).hostname, until = Date.now() + 90000;
+  while (Date.now() < until) {
+    if (tunnelProc !== pr) return;   // 그사이 터널이 다시 열림
+    const r = await publicDNS(host);
+    if (r !== 'no') break;           // 퍼졌거나, 확인할 수 없으면 그냥 진행
+    await new Promise(res => setTimeout(res, 3000));
+  }
+  if (tunnelProc === pr) tunnelUp(url);
+}
 function tunnelUp(url) {
   tunnel.url = url; tunnel.status = 'up'; tunnel.message = ''; tunnelUpAt = Date.now(); tunnelFails = 0;
   console.log(FIXED ? `  ✔ 고정 주소 연결: ${url}` : `  ✔ 온라인 주소 발급: ${url}`);
@@ -434,8 +471,14 @@ function tunnelUp(url) {
 // 프로세스는 살아 있는데 주소가 안 열리는 경우: 1분마다 자기 주소로 확인, 3번 연속 실패하면 터널을 다시 연다
 setInterval(async () => {
   if (!ONLINE || !tunnel.url || !tunnelProc || Date.now() - tunnelUpAt < 60000) return;
-  let ok = false;
-  try { const r = await fetch(tunnel.url + '/favicon.ico', { signal: AbortSignal.timeout(15000), cache: 'no-store' }); ok = r.status < 500; } catch {}
+  // 판단은 공용 DNS 기준: 이 PC의 DNS가 "없는 주소"를 기억하고 있어도 멀쩡한 터널을 다시 열지 않는다
+  let ok = null;
+  if (!FIXED && await publicDNS(new URL(tunnel.url).hostname) === 'no') ok = false;   // 인터넷에서 주소가 사라짐
+  else {
+    try { const r = await fetch(tunnel.url + '/favicon.ico', { signal: AbortSignal.timeout(15000), cache: 'no-store' }); ok = r.status < 500; }   // 530 등 = 터널 죽음
+    catch (e) { const c = e && e.cause && e.cause.code; if (c !== 'ENOTFOUND' && c !== 'EAI_AGAIN') ok = false; }   // 이 PC의 DNS 문제면 판단 보류
+  }
+  if (ok === null) return;
   tunnelFails = ok ? 0 : tunnelFails + 1;
   if (tunnelFails >= 3) { console.log('  ⚠ 온라인 주소가 3분째 열리지 않아 터널을 다시 엽니다.'); tunnelFails = 0; try { tunnelProc.kill(); } catch {} }
 }, 60000).unref();
@@ -634,6 +677,6 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`  ▸ 운영자 대시보드  http://localhost:${PORT}/admin.html`);
   console.log(`  ▸ OBS 오버레이     http://localhost:${PORT}/overlay.html  (브라우저 소스 1920x1080)`);
   bot.start(); scheduleSync();
-  if (ONLINE) { console.log(FIXED ? '  ▸ 고정 터널에 연결하는 중...' : '  ▸ 온라인 주소를 받는 중... (10초 정도)'); startTunnel(); }
+  if (ONLINE) { console.log(FIXED ? '  ▸ 고정 터널에 연결하는 중...' : '  ▸ 온라인 주소를 받는 중... (보통 20~40초)'); startTunnel(); }
   else console.log('  ▸ 선수 개인 화면 링크가 필요하면 start-online.bat 으로 실행하세요 (디스코드 버튼만 쓸 거면 필요 없음)\n');
 });
