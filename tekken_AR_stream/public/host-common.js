@@ -12,10 +12,11 @@ function linkPanelHTML(t, authed) {
   return `<div class="panel"><h2>🔗 링크 선택 (몰래 고르기)</h2>
     <p class="sub">참가한 시청자가 휴대폰으로 이 주소를 열고, 화면에 나온 번호를 채팅에 <code>!인증 1234</code>처럼 치면 본인 확인이 돼요. 그다음 내 차례가 오면 그 화면에서 몰래 카드를 골라요.</p>
     ${on ? `<div class="row"><code style="flex:1;overflow:auto;font-size:15px">${esc(t.url)}</code><button class="small" data-act="copy" data-text="${esc(t.url)}">복사</button></div>
-      <p class="sub">오버레이에도 이 주소가 나와요. 채팅 공지로도 올려 주세요. · 인증한 시청자 ${authed || 0}명</p>
+      <p class="sub">${t.fixed ? '<b style="color:var(--good)">고정 주소</b> — 켤 때마다 같은 주소예요. ' : ''}오버레이에도 이 주소가 나와요. 채팅 공지로도 올려 주세요. · 인증한 시청자 ${authed || 0}명</p>
       <button class="small ghost" data-act="onlineStop">온라인 주소 끄기</button>`
-      : `<div class="row"><button class="go small" data-act="onlineStart" ${t.status === 'starting' ? 'disabled' : ''}>${t.status === 'starting' ? '만드는 중...' : '온라인 주소 켜기'}</button><span class="sub">${esc(t.message || '꺼져 있음')}</span></div>
-      <p class="sub">cloudflared 프로그램이 필요해요 (tekken_AR 폴더에 있는 것을 자동으로 찾아요). 주소는 켤 때마다 바뀌어요.</p>`}
+      : `<div class="row"><button class="go small" data-act="onlineStart" ${t.status === 'starting' ? 'disabled' : ''}>${t.status === 'starting' ? (t.fixed ? '연결하는 중...' : '만드는 중...') : t.status === 'restarting' ? '지금 다시 연결' : '온라인 주소 켜기'}</button><span class="sub" ${t.status === 'restarting' || t.status === 'error' ? 'style="color:var(--bad)"' : ''}>${esc(t.message || '꺼져 있음')}</span></div>
+      ${t.status === 'restarting' ? '<button class="small ghost" data-act="onlineStop">온라인 주소 끄기</button>' : ''}
+      <p class="sub">cloudflared 프로그램이 필요해요 (tekken_AR 폴더에 있는 것을 자동으로 찾아요). ${t.fixed ? '.env에 고정 주소가 설정돼 있어 켤 때마다 같은 주소로 열려요.' : '주소는 켤 때마다 바뀌어요. 내 도메인이 있으면 고정 주소로 쓸 수 있어요 (매뉴얼 참고).'}</p>`}
   </div>`;
 }
 // 🚫 캐릭터 밴 (조작 화면) — 고르는 중이면 캐릭터 버튼, 정해졌으면 목록과 해제(✕)

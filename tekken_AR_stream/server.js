@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
+const dnsp = require('dns').promises;
 const { createAuth } = require('./auth');
 const { createStream } = require('./stream');
 const { createChzzk } = require('./chzzk');
@@ -18,6 +19,17 @@ const createSkins = require('./skins');   // 게임 중 점수판 스킨 (세 �
 const crypto = require('crypto');
 
 const ROOT = __dirname;
+loadEnv(path.join(ROOT, '.env'));   // .env → process.env (고정 터널 토큰 등 비밀 정보). 파일이 없으면 그냥 넘어감
+function loadEnv(file) {
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (!m || line.trim().startsWith('#')) continue;
+      const v = m[2].replace(/^(['"])(.*)\1$/, '$2');
+      if (process.env[m[1]] === undefined) process.env[m[1]] = v;
+    }
+  } catch {}
+}
 const PORT = Number(process.env.PORT) || 3400;
 const LAN = process.env.AR_LAN === '1';
 const PUBLIC = path.join(ROOT, 'public');
@@ -99,30 +111,109 @@ function duelOp(role, type, p) {
 const active = () => cfg.active === 'tour' ? tour : stream;
 
 // ---------------- 온라인 주소 (링크 선택용 cloudflared 터널) ----------------
-const tunnel = { status: 'off', url: null, message: '' };
-let tunnelProc = null;
+// 대회 프로그램(tekken_AR)과 같은 방식 (ADR 0018 · 0019):
+// - 기본은 무료 임시 터널(켤 때마다 주소가 바뀜). 끊기면 알아서 다시 열고, 새 주소가 인터넷에 퍼진 뒤에 보여 준다.
+// - .env 에 CF_TUNNEL_TOKEN + AR_PUBLIC_URL 이 있으면 내 도메인의 고정 주소로 연다.
+//   토큰은 비밀번호와 같다 — 명령줄이 아니라 환경 변수(TUNNEL_TOKEN)로만 넘기고, 화면 · 로그에 찍지 않는다.
+// - 연결 방식은 기본 http2(TCP). QUIC(UDP)은 일부 Windows PC에서 "buffer space" 오류로 끊긴다. AR_TUNNEL_PROTOCOL=quic 으로 되돌릴 수 있음.
+const FIXED_TOKEN = (process.env.CF_TUNNEL_TOKEN || '').trim();
+const FIXED_URL = (() => { const u = (process.env.AR_PUBLIC_URL || '').trim().replace(/\/+$/, ''); if (!u) return ''; try { const x = new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u); return x.protocol === 'https:' && !x.pathname.replace(/\/$/, '') ? x.origin : 'bad'; } catch { return 'bad'; } })();
+const FIXED = !!FIXED_TOKEN;
+const tunnel = { status: 'off', url: null, message: '', restarts: 0, fixed: FIXED };
+let tunnelProc = null, tunnelUpAt = 0, tunnelFails = 0, retryTimer = null;
+const RETRY = [3, 10, 30, 60];   // 다시 열기 전 기다리는 초
 function startTunnel() {
-  if (tunnelProc) return;
+  if (tunnelProc || !cfg.online) return;
+  clearTimeout(retryTimer); retryTimer = null;
   const cands = [path.join(ROOT, 'cloudflared.exe'), path.join(ROOT, 'cloudflared'), path.join(ROOT, '..', 'tekken_AR', 'cloudflared.exe'), path.join(ROOT, '..', 'tekken_AR_party', 'cloudflared.exe'),
     path.join(ROOT, '..', 'Tekken_banpick', 'tekken8-banpick', 'cloudflared.exe'), path.join(ROOT, '..', 'Tekken_banpick', 'tekken8-banpick-rooms', 'cloudflared.exe'), 'cloudflared'];
-  tunnel.status = 'starting'; tunnel.message = '온라인 주소를 만드는 중... (10초쯤 걸려요)'; touch();
+  if (FIXED && (!FIXED_URL || FIXED_URL === 'bad')) { tunnel.status = 'error'; tunnel.message = '.env의 AR_PUBLIC_URL에 고정 주소를 넣어 주세요 (예: https://stream.내도메인.com).'; console.log('  ✖ ' + tunnel.message); touch(); return; }
+  tunnel.status = 'starting'; tunnel.message = FIXED ? '고정 주소에 연결하는 중...' : '온라인 주소를 만드는 중... (보통 20~40초)'; touch();
   const next = i => {
     const b = cands[i];
-    if (!b) { tunnel.status = 'error'; tunnel.message = 'cloudflared 프로그램을 찾을 수 없어요. tekken_AR 폴더의 cloudflared.exe를 이 폴더에 복사해 주세요.'; tunnelProc = null; touch(); return; }
+    if (!b) { tunnel.status = 'error'; tunnel.message = 'cloudflared 프로그램을 찾을 수 없어요. tekken_AR 폴더의 cloudflared.exe를 이 폴더에 복사해 주세요.'; touch(); return; }
     if (b.includes(path.sep) && !fs.existsSync(b)) return next(i + 1);
-    const pr = spawn(b, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true });
-    let started = false;
-    pr.on('error', e => { if (!started && e.code === 'ENOENT') next(i + 1); else { tunnel.status = 'error'; tunnel.message = e.message; tunnelProc = null; touch(); } });
-    const onData = d => { started = true; const m = String(d).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && tunnel.url !== m[0]) { tunnel.url = m[0]; tunnel.status = 'up'; tunnel.message = '온라인 주소 준비됨'; console.log(`  ✔ 링크 선택 주소: ${tunnel.url}`); touch(); } };
+    const proto = /^(quic|http2|auto)$/i.test(process.env.AR_TUNNEL_PROTOCOL || '') ? process.env.AR_TUNNEL_PROTOCOL.toLowerCase() : 'http2';
+    const pr = FIXED
+      ? spawn(b, ['tunnel', '--no-autoupdate', '--protocol', proto, 'run'], { windowsHide: true, env: { ...process.env, TUNNEL_TOKEN: FIXED_TOKEN } })
+      : spawn(b, ['tunnel', '--no-autoupdate', '--protocol', proto, '--url', `http://127.0.0.1:${PORT}`], { windowsHide: true });
+    let started = false, registered = false, seen = null, errs = [];
+    // 1분이 지나도 주소를 못 받으면 다시 시도 (Cloudflare 무료 터널 서비스가 잠깐 안 될 때가 있음)
+    const giveUp = setTimeout(() => { if (tunnelProc === pr && !seen && !registered) { console.log('  ⚠ 1분 동안 온라인 주소를 받지 못해 cloudflared를 다시 켭니다.'); try { pr.kill(); } catch {} } }, 60000);
+    pr.on('exit', () => clearTimeout(giveUp));
+    pr.on('error', e => { if (!started && e.code === 'ENOENT') { if (tunnelProc === pr) tunnelProc = null; next(i + 1); } else { tunnel.status = 'error'; tunnel.message = e.message; touch(); } });
+    const onData = d => {
+      started = true; const t = String(d);
+      // 주소를 못 받는 이유를 조작 화면 · 검은 창에 보여 줌 (ERR 줄만, 토큰이 들어갈 수 있는 줄은 숨김)
+      for (const line of t.split(/\r?\n/)) {
+        if (!/\bERR\b|failed|error/i.test(line) || /token/i.test(line) || /context canceled|ended abruptly/i.test(line)) continue;   // 브라우저가 요청 도중 닫힌 것 — 정상
+        const msg = line.replace(/^\S+\s+(ERR|WRN|INF)\s+/, '').trim().slice(0, 200);
+        if (msg && !errs.includes(msg)) { errs.push(msg); errs = errs.slice(-2); console.log('  ⚠ cloudflared: ' + msg); if (!tunnel.url) { tunnel.message = 'cloudflared: ' + errs.join(' / '); touch(); } }
+      }
+      if (FIXED) { if (/Registered tunnel connection/i.test(t)) { registered = true; if (tunnel.url !== FIXED_URL) tunnelUp(FIXED_URL); } return; }
+      const m = t.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/); if (m && tunnel.url !== m[0] && seen !== m[0]) { seen = m[0]; tunnelFound(m[0], pr); }
+    };
     pr.stdout.on('data', onData); pr.stderr.on('data', onData);
-    pr.on('exit', code => { if (tunnelProc === pr) { tunnelProc = null; tunnel.url = null; tunnel.status = cfg.online ? 'error' : 'off'; tunnel.message = cfg.online ? `온라인 주소가 끊겼어요 (코드 ${code}). 다시 켜 주세요.` : ''; touch(); } });
+    pr.on('exit', code => {
+      if (tunnelProc !== pr) return;   // 끄기 버튼으로 멈춘 것
+      tunnelProc = null; tunnel.url = null;
+      if (!cfg.online) { tunnel.status = 'off'; tunnel.message = ''; touch(); return; }
+      if (!started) { tunnel.status = 'error'; tunnel.message = `cloudflared가 바로 종료되었습니다 (코드 ${code}).`; touch(); return; }
+      if (tunnelUpAt && Date.now() - tunnelUpAt > 120000) tunnel.restarts = 0;   // 한동안 잘 버텼으면 대기 시간 처음부터
+      const wait = RETRY[Math.min(tunnel.restarts, RETRY.length - 1)]; tunnel.restarts++;
+      tunnel.status = 'restarting';
+      tunnel.message = FIXED && !registered
+        ? `고정 터널에 연결하지 못했어요. .env의 CF_TUNNEL_TOKEN과 인터넷을 확인하세요 — ${wait}초 뒤 다시 시도합니다.`
+        : `온라인 주소가 끊겨서 ${wait}초 뒤 다시 엽니다 (${tunnel.restarts}번째).${FIXED ? '' : ' 주소가 바뀌니 오버레이 · 채팅 공지를 확인하세요.'}`;
+      console.log('  ⚠ ' + tunnel.message); touch();
+      retryTimer = setTimeout(() => { retryTimer = null; if (cfg.online) startTunnel(); }, wait * 1000);
+    });
     tunnelProc = pr;
   };
   next(0);
 }
-function stopTunnel() { const pr = tunnelProc; tunnelProc = null; try { pr && pr.kill(); } catch {} tunnel.status = 'off'; tunnel.url = null; tunnel.message = ''; touch(); }
-process.on('exit', () => { try { tunnelProc && tunnelProc.kill(); } catch {} });
-['SIGINT', 'SIGTERM', 'SIGHUP'].forEach(sg => process.on(sg, () => { try { tunnelProc && tunnelProc.kill(); } catch {} process.exit(0); }));
+// 공용 DNS(1.1.1.1 · 8.8.8.8)로 주소가 인터넷에 퍼졌는지 확인. 'yes' 퍼짐 · 'no' 없는 주소 · 'unknown' 물어볼 수 없음
+const pubDNS = new dnsp.Resolver({ timeout: 4000, tries: 2 }); pubDNS.setServers(['1.1.1.1', '8.8.8.8']);
+async function publicDNS(host) {
+  const ask = async h => { try { const a = await pubDNS.resolve4(h); return a.length ? 'yes' : 'no'; } catch (e) { return e.code === 'ENOTFOUND' || e.code === 'ENODATA' ? 'no' : 'unknown'; } };
+  const r = await ask(host);
+  if (r !== 'no') return r;
+  return (await ask('cloudflare.com')) === 'yes' ? 'no' : 'unknown';   // 공용 DNS를 막는 네트워크면 판단 보류
+}
+// 임시 터널의 새 주소는 몇십 초 뒤에야 인터넷에 퍼진다. 그 전에 시청자가 열면 "없는 주소"로 한동안 기억돼 안 열리므로
+// (DNS_PROBE_FINISHED_NXDOMAIN) 퍼진 걸 확인한 뒤에 주소를 보여 준다 (최대 90초).
+async function tunnelFound(url, pr) {
+  tunnel.status = 'starting'; tunnel.message = '새 주소가 인터넷에 퍼지기를 기다리는 중… (보통 10~40초)'; touch();
+  const host = new URL(url).hostname, until = Date.now() + 90000;
+  while (Date.now() < until) {
+    if (tunnelProc !== pr) return;
+    const r = await publicDNS(host);
+    if (r !== 'no') break;
+    await new Promise(res => setTimeout(res, 3000));
+  }
+  if (tunnelProc === pr) tunnelUp(url);
+}
+function tunnelUp(url) {
+  tunnel.url = url; tunnel.status = 'up'; tunnel.message = FIXED ? '고정 주소 연결됨' : '온라인 주소 준비됨'; tunnelUpAt = Date.now(); tunnelFails = 0;
+  console.log(FIXED ? `  ✔ 고정 주소 연결: ${url}` : `  ✔ 링크 선택 주소: ${url}`); touch();
+}
+// 프로세스는 살아 있는데 주소가 안 열리는 경우: 1분마다 자기 주소로 확인, 3번 연속 실패하면 터널을 다시 연다
+setInterval(async () => {
+  if (!cfg.online || !tunnel.url || !tunnelProc || Date.now() - tunnelUpAt < 60000) return;
+  let ok = null;
+  if (!FIXED && await publicDNS(new URL(tunnel.url).hostname) === 'no') ok = false;
+  else {
+    try { const r = await fetch(tunnel.url + '/favicon.ico', { signal: AbortSignal.timeout(15000), cache: 'no-store' }); ok = r.status < 500; }   // 530 등 = 터널 죽음
+    catch (e) { const c = e && e.cause && e.cause.code; if (c !== 'ENOTFOUND' && c !== 'EAI_AGAIN') ok = false; }   // 이 PC의 DNS 문제면 판단 보류
+  }
+  if (ok === null) return;
+  tunnelFails = ok ? 0 : tunnelFails + 1;
+  if (tunnelFails >= 3) { console.log('  ⚠ 온라인 주소가 3분째 열리지 않아 터널을 다시 엽니다.'); tunnelFails = 0; try { tunnelProc.kill(); } catch {} }
+}, 60000).unref();
+function stopTunnel() { clearTimeout(retryTimer); retryTimer = null; const pr = tunnelProc; tunnelProc = null; try { pr && pr.kill(); } catch {} tunnel.status = 'off'; tunnel.url = null; tunnel.message = ''; tunnel.restarts = 0; touch(); }
+const killTunnel = () => { const pr = tunnelProc; tunnelProc = null; try { pr && pr.kill(); } catch {} };
+process.on('exit', killTunnel);
+['SIGINT', 'SIGTERM', 'SIGHUP'].forEach(sg => process.on(sg, () => { killTunnel(); process.exit(0); }));
 
 const ops = {
   boardSkin: p => skins.select(p.id),   // 게임 중 점수판 스킨 고르기
@@ -267,6 +358,7 @@ server.listen(PORT, LAN ? '0.0.0.0' : '127.0.0.1', () => {
   console.log('');
   if (cfg.channel) { try { chzzk.start(cfg.channel); } catch {} }
   if (cfg.channelB) { try { chzzkB.start(cfg.channelB); } catch {} }
+  if (FIXED) console.log(`  ▸ 고정 주소 설정됨 (.env): ${FIXED_URL && FIXED_URL !== 'bad' ? FIXED_URL : '⚠ AR_PUBLIC_URL을 확인하세요'} — 조작 화면에서 온라인 주소를 켜면 연결돼요`);
   if (cfg.online) startTunnel();
 });
 server.on('error', e => { console.log(e.code === 'EADDRINUSE' ? `  ✖ ${PORT}번 포트를 이미 쓰고 있습니다. 프로그램이 이미 켜져 있는지 확인하세요.` : '  ✖ ' + e.message); process.exit(1); });

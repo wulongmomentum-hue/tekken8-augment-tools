@@ -147,7 +147,8 @@ function connHTML() {
       <div class="linkrow"><b style="min-width:90px">OBS 오버레이</b><code>${esc(g.overlay)}</code><button class="small" data-act="copy" data-text="${esc(g.overlay)}">복사</button></div>
       <p class="sub">디스코드 DM 등으로 따로 보내 주세요(방송 화면에 띄우지 마세요). 링크가 새면 <button class="small ghost" data-act="newToken">링크 새로 만들기</button></p>
       <button class="small ghost" data-act="onlineOff">온라인 주소 끄기</button>`
-      : `<div class="row"><button class="go small" data-act="onlineOn" ${t.status === 'starting' ? 'disabled' : ''}>${t.status === 'starting' ? '만드는 중...' : '온라인 주소 켜기'}</button><span class="sub">${esc(t.message || '상대 스트리머가 접속하려면 온라인 주소가 필요해요')}</span></div>`}</div>`;
+      : `<div class="row"><button class="go small" data-act="onlineOn" ${t.status === 'starting' ? 'disabled' : ''}>${t.status === 'starting' ? (t.fixed ? '연결하는 중...' : '만드는 중...') : t.status === 'restarting' ? '지금 다시 연결' : '온라인 주소 켜기'}</button><span class="sub" ${t.status === 'restarting' || t.status === 'error' ? 'style="color:var(--bad)"' : ''}>${esc(t.message || '상대 스트리머가 접속하려면 온라인 주소가 필요해요')}</span></div>
+      ${t.status === 'restarting' ? '<button class="small ghost" data-act="onlineOff">온라인 주소 끄기</button>' : ''}`}</div>`;
 }
 function testChatHTML() {
   if (ROLE !== 'a') return '';
