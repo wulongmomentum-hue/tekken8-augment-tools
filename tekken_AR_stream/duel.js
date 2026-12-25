@@ -56,7 +56,7 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
   const R = rng || { int: n => crypto.randomInt(n) };
   let D = null, E = null, saveT = null;
   try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); const b = blank(); D = { ...b, ...j, settings: { ...b.settings, ...(j.settings || {}), cheer: { ...b.settings.cheer, ...((j.settings || {}).cheer || {}) } } }; } catch { D = blank(); }
-  E = createEngine({ deck, chars, state: D.eng, rng: R });
+  E = createEngine({ deck, chars, state: D.eng, rng: R, hostBans: true });
   D.eng.settings.initialChoices = D.settings.initialChoices;
 
   function save() { clearTimeout(saveT); saveT = setTimeout(() => fs.writeFile(file, JSON.stringify(D), () => {}), 300); }
@@ -129,7 +129,7 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
     const probs = D.eng.settings.probs;
     D = { ...blank(), ...keep, rev: D.rev + 1 };
     D.eng.settings.probs = probs; D.eng.settings.initialChoices = D.settings.initialChoices; D.eng.tournament = D.title;
-    E = createEngine({ deck, chars, state: D.eng, rng: R });
+    E = createEngine({ deck, chars, state: D.eng, rng: R, hostBans: true });
     E.log('스트리머 대전 새로 시작'); changed();
   }
 

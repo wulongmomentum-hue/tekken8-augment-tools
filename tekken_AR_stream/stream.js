@@ -51,7 +51,7 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
   const R = rng || { int: n => crypto.randomInt(n) };
   let ST = null, E = null, saveT = null;
   try { ST = { ...blank(), ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { ST = blank(); }
-  E = createEngine({ deck, chars, state: ST.eng, rng: R });
+  E = createEngine({ deck, chars, state: ST.eng, rng: R, hostBans: true });
   ST.eng.settings.initialChoices = ST.settings.initialChoices;
 
   function save() { clearTimeout(saveT); saveT = setTimeout(() => fs.writeFile(file, JSON.stringify(ST), () => {}), 300); }
@@ -111,7 +111,7 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
     const probs = ST.eng.settings.probs;
     ST = { ...blank(), ...keep, rev: ST.rev + 1 };
     ST.eng.settings.probs = probs; ST.eng.settings.initialChoices = ST.settings.initialChoices; ST.eng.tournament = ST.title;
-    E = createEngine({ deck, chars, state: ST.eng, rng: R });
+    E = createEngine({ deck, chars, state: ST.eng, rng: R, hostBans: true });
     E.log('새로 시작'); changed();
   }
 

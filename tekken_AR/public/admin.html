@@ -203,6 +203,12 @@ function renderMatches(v) {
         ${m[s].own && m[s].card && m[s].own.id !== m[s].card.id ? `<div class="sub">원래 카드: ${esc(m[s].own.name)}</div>` : ''}</div>`;
     const ex = m.extras || {}, extras = [];
     for (const s of ['p1', 'p2']) if (ex['dice_' + s]) extras.push(`🎲 ${esc(m[s === 'p1' ? 'p2' : 'p1'].name)} ${esc(ex['dice_' + s].label)} 버튼 봉인`);
+    for (const s of ['p1', 'p2']) {   // 캐릭터 밴 · 운명 지정 · 스탠드 술사 (ADR 0024)
+      const opn = m[s === 'p1' ? 'p2' : 'p1'].name, b = ex['ban_' + s], f = ex['fate_' + s], d = ex['stand_' + s];
+      if (b && b.chars && b.chars.length) extras.push(`🚫 ${esc(opn)} 사용 금지: ${b.chars.map(c => esc(c.ko)).join(' · ')}`);
+      if (f && f.chosen) extras.push(`🎯 ${esc(opn)} 캐릭터 고정: ${esc(f.chosen.ko)}`);
+      if (d) extras.push(`🧍 ${esc(m[s].name)} 대신 ${esc(d.name)} 플레이`);
+    }
     if (ex.mirrorChar) extras.push(`🪞 미러전 캐릭터: ${esc(ex.mirrorChar.name)}`);
     if (ex.coin) extras.push(`🪙 동전: ${esc(ex.coin.result)}${ex.coin.winner ? ' → ' + esc(m[ex.coin.winner].name) + ' 승' : ''}`);
     if (ex.randomChar) extras.push(`🎰 랜덤 캐릭터: ${esc(ex.randomChar.name)}`);

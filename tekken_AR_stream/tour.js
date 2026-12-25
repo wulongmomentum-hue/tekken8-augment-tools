@@ -30,7 +30,7 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
   const R = rng || { int: n => crypto.randomInt(n) };
   let T, E, saveT = null, softT = null;
   try { T = { ...blank(), ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { T = blank(); }
-  const mkE = () => { E = createEngine({ deck, chars, state: T.eng, rng: R }); T.eng.settings.initialChoices = T.initialChoices; };
+  const mkE = () => { E = createEngine({ deck, chars, state: T.eng, rng: R, hostBans: true }); T.eng.settings.initialChoices = T.initialChoices; };
   mkE();
   function save() { clearTimeout(saveT); saveT = setTimeout(() => fs.writeFile(file, JSON.stringify(T), () => {}), 300); }
   function changed() { T.rev++; save(); onChange && onChange(); }

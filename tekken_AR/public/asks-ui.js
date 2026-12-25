@@ -8,6 +8,8 @@ const AsksUI = (() => {
   const drafts = {};
   let focusKey = null, selS = 0, selE = 0, submit = null;
   const val = k => E(drafts[k] || '');
+  const chosen = id => (drafts[`${id}:chars`] || '').split(',').filter(Boolean);
+  const rnd = a => ` <button class="small ask-opt" data-ask-pick="${a.id}" data-v="__random">🎲 랜덤으로</button>`;
   function one(a, { onBehalf } = {}) {
     const who = onBehalf ? `<span class="ask-who">${E(a.who)}</span> ` : '';
     const head = `<div class="ask-h">✍ ${who}${E(a.title)}</div>`;
@@ -27,11 +29,15 @@ const AsksUI = (() => {
         <textarea class="ask-in" data-draft="${k('q')}" maxlength="200" rows="2" placeholder="예: 카즈야는 미시마 헤이하치의 아들이다">${val(k('q'))}</textarea>
         <div class="ask-row"><span class="ask-sub">정답</span><button class="ask-ox ${ans === 'O' ? 'on' : ''}" data-ask-ox="${a.id}" data-v="O">O</button><button class="ask-ox ${ans === 'X' ? 'on' : ''}" data-ask-ox="${a.id}" data-v="X">X</button>
         <button class="go primary ask-go" data-ask-go="${a.id}" data-kind="sphinxQ">문제 내기</button></div>`;
+    } else if (a.kind === 'ban' || a.kind === 'fateSubmit') {   // 캐릭터 여러 개 고르기 (대회: 캐릭터 밴 · 운명 지정 후보)
+      const on = chosen(a.id), sub = a.kind === 'ban' ? '상대가 이번 대진에서 쓸 수 없는 캐릭터를 골라 주세요. 바로 공개돼요.' : '이번 대진에서 내가 쓸 후보예요. 다 내면 상대가 그중 1개를 고르고, 나는 그 캐릭터를 써야 해요. 퍼리 애호가 등으로 쓸 수 없는 캐릭터는 내지 마세요.';
+      body = `<div class="ask-sub">${sub}</div><div class="ask-chars">${(a.chars || []).map(c => `<button class="ask-char ${on.includes(c.id) ? 'on' : ''}" data-ask-char="${a.id}" data-n="${a.n}" data-v="${E(c.id)}">${E(c.ko)}</button>`).join('')}</div>
+        <button class="go primary ask-go" data-ask-go="${a.id}" data-kind="chars" data-n="${a.n}">${a.kind === 'ban' ? '밴 확정' : '후보 내기'} (<span data-ask-cnt="${a.id}">${on.length}</span>/${a.n})</button>${onBehalf ? rnd(a) : ''}`;
     } else {
       // 고르기: 금태양 · 해제 · 스핑크스 답
       const q = a.kind === 'sphinxA' ? `<div class="ask-q">Q. ${E(a.question)}</div>` : '';
-      const sub = a.kind === 'release' ? '<div class="ask-sub">지금 내게 걸린 제약 중 하나를 풀 수 있어요.</div>' : a.kind === 'sphinxA' ? '<div class="ask-sub">틀리면 내 증강이 제거돼요!</div>' : '';
-      body = q + sub + `<div class="ask-row">${(a.options || []).map(o => `<button class="go primary ask-opt" data-ask-pick="${a.id}" data-v="${E(o.k)}">${E(o.label)}</button>`).join('')}</div>`;
+      const sub = a.kind === 'release' ? '<div class="ask-sub">지금 내게 걸린 제약 중 하나를 풀 수 있어요.</div>' : a.kind === 'fatePick' ? '<div class="ask-sub">상대가 낸 후보예요. 상대는 이번 대진 내내 이 캐릭터를 써야 해요.</div>' : a.kind === 'sphinxA' ? '<div class="ask-sub">틀리면 내 증강이 제거돼요!</div>' : '';
+      body = q + sub + `<div class="ask-row">${(a.options || []).map(o => `<button class="go primary ask-opt" data-ask-pick="${a.id}" data-v="${E(o.k)}">${E(o.label)}</button>`).join('')}${onBehalf && a.kind === 'fatePick' ? rnd(a) : ''}</div>`;
     }
     return `<div class="ask">${head}${body}</div>`;
   }
@@ -39,7 +45,8 @@ const AsksUI = (() => {
     .ask-h{font-weight:900;font-size:17px;color:#f2c14e;margin-bottom:4px}.ask-who{color:#fff}.ask-sub{font-size:13px;color:#9aa3b2;margin:2px 0 6px}
     .ask-q{font-size:18px;font-weight:900;margin:6px 0}.ask-in{display:block;width:100%;box-sizing:border-box;margin:6px 0;padding:9px 11px;border-radius:10px;border:1px solid #2a3040;background:#0b0d12;color:#e8ebf2;font-size:16px;font-family:inherit}
     .ask-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}.ask-ox{min-width:58px;min-height:44px;font-size:22px;font-weight:900;border-radius:10px;border:2px solid #2a3040;background:#161a24;color:#9aa3b2;cursor:pointer}
-    .ask-ox.on{border-color:#f2c14e;color:#f2c14e}.ask-go{margin-top:4px}.ask-opt{min-height:44px}`;
+    .ask-ox.on{border-color:#f2c14e;color:#f2c14e}.ask-chars{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;margin:6px 0}.ask-char{min-height:40px;padding:4px 6px;border-radius:9px;border:2px solid #2a3040;background:#161a24;color:#e8ebf2;font-size:14px;font-family:inherit;cursor:pointer}
+    .ask-char.on{border-color:#f2c14e;background:#3a2f10;color:#f2c14e;font-weight:900}.ask-go{margin-top:4px}.ask-opt{min-height:44px}`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   function html(asks, opts) { return (asks || []).map(a => one(a, opts)).join(''); }
   // 글자 · 커서 보관
@@ -57,6 +64,15 @@ const AsksUI = (() => {
   }).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener('click', e => {
     const ox = e.target.closest('[data-ask-ox]'); if (ox) { e.preventDefault(); drafts[`${ox.dataset.askOx}:a`] = ox.dataset.v; ox.parentElement.querySelectorAll('.ask-ox').forEach(b => b.classList.toggle('on', b === ox)); return; }
+    const ch = e.target.closest('[data-ask-char]');
+    if (ch) {
+      e.preventDefault(); const id = ch.dataset.askChar, n = Number(ch.dataset.n); let on = chosen(id);
+      on = on.includes(ch.dataset.v) ? on.filter(x => x !== ch.dataset.v) : [...on, ch.dataset.v].slice(-n);   // 넘치게 고르면 먼저 고른 것부터 빠짐
+      drafts[`${id}:chars`] = on.join(',');
+      document.querySelectorAll(`[data-ask-char="${id}"]`).forEach(b => b.classList.toggle('on', on.includes(b.dataset.v)));
+      document.querySelectorAll(`[data-ask-cnt="${id}"]`).forEach(x => { x.textContent = on.length; });
+      return;
+    }
     const pk = e.target.closest('[data-ask-pick]');
     const go = e.target.closest('[data-ask-go]');
     if (!pk && !go) return;
@@ -66,6 +82,11 @@ const AsksUI = (() => {
     else {
       id = go.dataset.askGo; const kind = go.dataset.kind, k = f => drafts[`${id}:${f}`] || '';
       if (kind === 'seal') value = Array.from({ length: Number(go.dataset.n) }, (_, i) => k('m' + i).trim());
+      if (kind === 'chars') {
+        value = chosen(id); const n = Number(go.dataset.n);
+        if (value.length !== n) { const t = `캐릭터를 ${n}개 골라 주세요.`; return void (window.toast ? toast(t, true) : alert(t)); }
+        const nm = [...go.closest('.ask').querySelectorAll('.ask-char.on')].map(b => b.textContent).join(', '); if (!confirm(`${nm} — 이대로 정할까요?`)) return;
+      }
       if (kind === 'mirror') value = k('c');
       if (kind === 'sphinxQ') value = { q: k('q').trim(), a: k('a') };
     }

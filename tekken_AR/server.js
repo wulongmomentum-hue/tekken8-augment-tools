@@ -15,6 +15,7 @@ loadEnv(path.join(ROOT, '.env'));   // .env → process.env (봇 토큰 등 비�
 const { fetchTonamel } = require('./tonamel');
 const { createBot } = require('./discord-bot');
 const { createEngine, defaultState, normName } = require('./engine');
+const { createPicks } = require('./picks');
 const createSkins = require('./skins');   // 게임 중 점수판 스킨 (세 프로그램 공통)
 
 const PORT = Number(process.env.PORT) || 3200;          // 밴픽(3000/3100)과 동시에 실행 가능
@@ -46,7 +47,8 @@ S.settings = { ...defaultState().settings, loserPick: true, bestOf: 3, finalBest
 if (S.featPick === undefined) S.featPick = S.featured || null;
 function pinFeatured() { const want = (S.featPick && S.matches[S.featPick]) ? S.featPick : null; if (S.featPick !== want) S.featPick = want; if (S.featured !== want) S.featured = want; }
 if (!S.discordTrash) S.discordTrash = [];
-const E = createEngine({ deck, chars, state: S });
+const E = createEngine({ deck, chars, state: S, hostBans: true, hostOpen: m => picks.list(m) });
+const picks = createPicks({ E: () => E, chars, players: () => S.players });   // 캐릭터 밴 · 운명 지정 · 스탠드 술사 (ADR 0024)
 let saveT;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => fs.writeFile(STATE_FILE, JSON.stringify(S, null, 2), () => {}), 200); }
 
@@ -54,6 +56,7 @@ function save() { clearTimeout(saveT); saveT = setTimeout(() => fs.writeFile(STA
 const waiters = { admin: new Set(), overlay: new Set(), player: new Set() };
 function touch() {
   autoReveal(); pinFeatured();
+  for (const id of S.matchOrder) if (S.matches[id]) picks.check(S.matches[id]);
   S.rev++; for (const set of Object.values(waiters)) for (const w of [...set]) w();
   save(); if (bot) bot.kick();
 }
@@ -127,7 +130,7 @@ function adminView() {
     rev: S.rev, tournament: S.tournament, tonamelUrl: S.tonamelUrl, autoSync: S.autoSync, settings: S.settings, lastSync, board: S.board || null,
     tiers: deck.tiers, tierCounts: counts, cards: deck.cards.map(c => ({ id: c.id, name: c.name, tier: c.tier, limited: !!c.limited })),
     players: S.order.map(P).filter(Boolean).map(playerRow),
-    matches: liveFirst(S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? E.pendingAsks(m.id) : [], loserPending: loserOf(m) ? loserOf(m).name : null }))),
+    matches: liveFirst(S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? picks.merge(m) : [], loserPending: loserOf(m) ? loserOf(m).name : null }))),
     discard: S.discard.map(E.cardView), removed: S.removed.map(E.cardView), featured: S.featured, overlay: S.overlay, breakInfo: breakView(),
     log: S.log.slice(-60).reverse().map(l => ({ t: l.t, text: l.text })),
     discord: { ...bot.status(), config: bot.publicConfig(), roster: S.roster, unmatched: S.order.map(P).filter(p => p && !idOf(p.name)).map(p => p.name) },
@@ -159,7 +162,7 @@ function overlayView() {
 function playerView(p) {
   const m = E.activeMatchOf(p.id) || S.matchOrder.map(id => S.matches[id]).filter(x => x && (x.p1 === p.id || x.p2 === p.id)).pop();
   return { rev: S.rev, tournament: S.tournament, me: { id: p.id, name: p.name, status: p.status, card: E.cardView(p.card) },
-    pending: pendingView(p), match: m ? { ...E.matchView(m, p.id), mySide: m.p1 === p.id ? 'p1' : 'p2', myAsks: m.status === 'revealed' ? E.pendingAsks(m.id).filter(a => a.side === (m.p1 === p.id ? 'p1' : 'p2')) : [] } : null,
+    pending: pendingView(p), match: m ? { ...E.matchView(m, p.id), mySide: m.p1 === p.id ? 'p1' : 'p2', myAsks: m.status === 'revealed' ? picks.merge(m).filter(a => a.side === (m.p1 === p.id ? 'p1' : 'p2')) : [] } : null,
     foresight: p.card === 'foresight' ? foresightFor(p) : null,
     history: p.cardLog.slice(-10).reverse().map(x => ({ t: x.t, card: E.cardName(x.card), how: x.how })) };
 }
@@ -234,8 +237,8 @@ const adminOps = {
   rotateKey({ pid }) { const p = P(pid); if (!p) throw new Error('선수 없음'); p.key = E.rkey(); E.log(`${p.name}: 개인 링크 재발급`, pid); E.notify(pid, 'link', {}); },
   resolve({ pid, choice }) { E.resolvePending(pid, choice); },
   // 공개 후 입력 (봉인술 기술명 · 거울 캐릭터 · 금태양 · 스핑크스 · 해제) — 선수가 못 하면 운영자가 대신
-  ask({ mid, id, value }) { E.answerAsk(mid, id, value, '운영자 입력'); },
-  skipAsks({ mid }) { E.skipAsks(mid, '운영자: 공개 후 입력을 건너뜀'); },
+  ask({ mid, id, value }) { const m = S.matches[mid]; if (picks.owns(id)) picks.answer(m, id, value, value === '__random' ? '랜덤' : '운영자 입력'); else E.answerAsk(mid, id, value, '운영자 입력'); },
+  skipAsks({ mid }) { picks.skip(S.matches[mid]); E.skipAsks(mid, '운영자: 공개 후 입력을 건너뜀'); },
   pasteMatches({ text }) {
     let n = 0; const errs = [];
     for (const line of String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)) {
@@ -352,7 +355,7 @@ function scheduleSync() {
 // ---------------- 선수 개인 화면 동작 ----------------
 const playerOps = {
   choose(p, { choice }) { E.resolvePending(p.id, choice); },
-  ask(p, { id, value }) { const m = E.activeMatchOf(p.id); if (!m) throw new Error('진행 중인 대진이 없습니다.'); const side = m.p1 === p.id ? 'p1' : 'p2'; const a = E.pendingAsks(m.id).find(x => x.id === id); if (!a || a.side !== side) throw new Error('지금 입력할 차례가 아닙니다.'); E.answerAsk(m.id, id, value, '본인 입력'); },
+  ask(p, { id, value }) { const m = E.activeMatchOf(p.id); if (!m) throw new Error('진행 중인 대진이 없습니다.'); const side = m.p1 === p.id ? 'p1' : 'p2'; const a = picks.merge(m).find(x => x.id === id); if (!a || a.side !== side || value === '__random') throw new Error('지금 입력할 차례가 아닙니다.'); if (picks.owns(id)) picks.answer(m, id, value, '본인 입력'); else E.answerAsk(m.id, id, value, '본인 입력'); },
   dice(p) { const m = E.activeMatchOf(p.id); if (!m) throw new Error('진행 중인 대진이 없습니다.'); const side = m.p1 === p.id ? 'p1' : 'p2'; if (m.eff && m.eff[side] !== 'throw-immune') throw new Error('잡기 면역 카드가 있을 때만 굴릴 수 있습니다.'); E.gmAction(m.id, 'dice', side, 5); },
 };
 

@@ -28,6 +28,12 @@ const FX = (() => {
   .slot.fx-glow{animation:fxGlow 1s ease-in-out infinite alternate}.slot.fx-spin .front{animation:fxSpin .8s ease-in-out}
   .slot.fx-oneround{animation:fxGold 1.2s ease-in-out infinite alternate}
   .slot.fx-crack .front{animation:fxCrack 1.6s forwards}.slot.fx-crack::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(115deg,transparent 0 60px,rgba(255,255,255,.9) 60px 63px,transparent 63px 140px),repeating-linear-gradient(25deg,transparent 0 90px,rgba(255,255,255,.7) 90px 92px,transparent 92px 170px);mix-blend-mode:screen;animation:fxCrackLines 1.6s forwards;border-radius:22px}
+  /* 모방 불가: 모방 카드가 깨졌다가 조각이 다시 붙어 돌아옴 (카드는 그대로 남음) */
+  .slot.fx-reform .front{animation:fxReform .9s cubic-bezier(.2,1.3,.5,1)}
+  .slot.fx-mighty{animation:fxMighty .7s ease-in-out infinite alternate}
+  #fx .banner.deny{border-color:#ff3b4f;box-shadow:0 0 60px rgba(255,59,79,.55)}#fx .banner.deny .h{color:#ff5d6f}#fx .banner.deny b{color:#f2c14e}
+  @keyframes fxReform{0%{transform:translateY(120px) rotate(-6deg) scale(.8);opacity:0;filter:brightness(3)}100%{transform:none;opacity:1;filter:none}}
+  @keyframes fxMighty{from{filter:drop-shadow(0 0 12px #b57cff)}to{filter:drop-shadow(0 0 70px #b57cff) brightness(1.35)}}
   @keyframes fxPulse{50%{transform:scale(1.15)}}@keyframes fxSlash{0%{transform:rotate(-30deg) scaleX(0)}100%{transform:rotate(-30deg) scaleX(1.4);opacity:0}}
   @keyframes fxRoll{0%{transform:rotate(0) scale(1)}50%{transform:rotate(180deg) scale(.88)}100%{transform:rotate(360deg) scale(1)}}@keyframes fxLand{0%{transform:scale(1.6) rotate(-20deg)}100%{transform:scale(1) rotate(0)}}
   @keyframes fxOne{0%{opacity:0;transform:scale(1.8)}12%{opacity:1;transform:scale(1)}80%{opacity:1}100%{opacity:0}}
@@ -44,7 +50,7 @@ const FX = (() => {
   const slot = s => document.querySelector(`#${s} .slot`);
   const other = s => (s === 'p1' ? 'p2' : 'p1');
   let api = null, played = {}, showEff = true;
-  const CHAR_NAMES = ["알리사", "아스카", "아즈세나", "브라이언", "클라우디오", "데빌 진", "드라구노프", "펑", "화랑", "잭-8", "진", "준", "카즈야", "킹", "쿠마", "라스", "로우", "리", "레오", "리로이", "릴리", "니나", "팬더", "폴", "레이븐", "레이나", "샤힌", "스티브", "빅터", "샤오유", "요시미츠", "자피나", "에디", "리디아", "헤이하치", "클라이브", "안나", "파쿰람", "아머킹", "미아리 조", "쿠니미츠", "밥", "로저 주니어"];   // 운명의 장난 룰렛용 (config/characters.json)
+  const CHAR_NAMES = ["알리사", "아스카", "아주세나", "브라이언", "클라우디오", "데빌 진", "드라구노프", "펭", "화랑", "잭-8", "진", "준", "카즈야", "킹", "쿠마", "라스", "로우", "리", "레오", "리로이", "리리", "니나", "팬더", "폴", "레이븐", "레이나", "샤힌", "스티브", "빅터", "샤오유", "요시미츠", "자피나", "에디", "리디아", "헤이하치", "클라이브", "안나", "파쿰람", "아머킹", "미아리 조", "쿠니미츠", "밥", "로저 주니어"];   // 운명의 장난 룰렛용 (config/characters.json)
 
   // 카드 앞면 다시 그리기 (fill 과 같은 모양)
   function setFront(s, c) {
@@ -88,10 +94,27 @@ const FX = (() => {
     api.toast('🔀 강제 리롤', `${m.p1.card ? m.p1.card.name : '없음'}  ·  ${m.p2.card ? m.p2.card.name : '없음'}`);
     await wait(1200);
   }
+  // 모방할 수 없는 카드 (engine.js 의 limited 카드와 같음: 대회에 1장뿐)
+  const NO_MIMIC = ['stand-user', 'one-round'];
+  async function mimicDenied(m, s) {
+    const t = other(s), c = m[t].card;
+    await wait(3000);   // 복사할 때와 같은 뜸 — 될 것처럼 빛나고 돌다가 튕겨 깨짐
+    slot(s).classList.add('fx-glow'); snd('shine'); await wait(1000);
+    slot(t).classList.add('fx-mighty'); snd('charge'); await wait(500);
+    slot(s).classList.remove('fx-glow'); slot(s).classList.add('fx-crack'); snd('impact'); api.hit();
+    const b = el('banner deny', `<div class="h">🚫 모방 불가!</div><div class="q"><b>${E(c.name)}</b> — 이 증강은 너무 강해서 모방이 불가합니다!</div>`);
+    void b.offsetWidth; b.classList.add('on'); snd('slam', 0.15);
+    await wait(1600);
+    slot(s).classList.remove('fx-crack'); slot(s).classList.add('fx-reform'); snd('popDown'); await wait(900);   // 모방 카드는 사라지지 않고 돌아옴
+    slot(s).classList.remove('fx-reform'); await wait(1900);
+    slot(t).classList.remove('fx-mighty'); b.remove();
+  }
   async function mimic(m) {
     const ex = m.extras;
     for (const s of ['p1', 'p2']) {
-      const mm = ex['mimic_' + s]; if (!mm || !mm.to) continue;
+      const mm = ex['mimic_' + s]; if (!mm) continue;
+      if (mm.none && m[other(s)].card && NO_MIMIC.includes(m[other(s)].card.id)) { await mimicDenied(m, s); continue; }
+      if (!mm.to) continue;
       await wait(3000);
       slot(s).classList.add('fx-glow'); snd('shine'); await wait(1000);
       slot(s).classList.remove('fx-glow'); slot(s).classList.add('fx-spin'); snd('flip'); await wait(400);

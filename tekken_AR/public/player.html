@@ -52,6 +52,12 @@ function render(v) {
     for (const s of ['p1', 'p2']) if (ex['dice_' + s]) extras.push(ex['dice_' + s].kind === 'round' ? `🎲 ${esc(m[s === 'p1' ? 'p2' : 'p1'].name)} 잡기 금지: <b>${esc(ex['dice_' + s].label)}라운드</b>` : `✂ ${esc(m[s === 'p1' ? 'p2' : 'p1'].name)} <b>${esc(ex['dice_' + s].label)}</b> 버튼 봉인`);
     for (const s of ['p1', 'p2']) { const x = ex['seal_' + s]; if (x && x.moves && x.moves.length) extras.push(`🔒 ${esc(m[s === 'p1' ? 'p2' : 'p1'].name)} 봉인: <b>${x.moves.map(esc).join(' · ')}</b>`); }
     for (const s of ['p1', 'p2']) { const x = ex['mirror_' + s]; if (x) extras.push(`🪞 미러전: <b>${esc(x.char.name)}</b>`); }
+    for (const s of ['p1', 'p2']) {   // 캐릭터 밴 · 운명 지정 · 스탠드 술사 (ADR 0024)
+      const opn = m[s === 'p1' ? 'p2' : 'p1'].name, b = ex['ban_' + s], f = ex['fate_' + s], d = ex['stand_' + s];
+      if (b && b.chars && b.chars.length) extras.push(`🚫 ${esc(opn)} 사용 금지: <b>${b.chars.map(c => esc(c.ko)).join(' · ')}</b>`);
+      if (f && f.chosen) extras.push(`🎯 ${esc(opn)} 캐릭터 고정: <b>${esc(f.chosen.ko)}</b>`);
+      if (d) extras.push(`🧍 ${esc(m[s].name)} 대신 <b>${esc(d.name)}</b> 플레이`);
+    }
     if (ex.mirrorChar) extras.push(`🪞 미러전 캐릭터: <b>${esc(ex.mirrorChar.name)}</b>`);
     if (ex.coin) extras.push(`🪙 동전: <b>${esc(ex.coin.result)}</b>`);
     if (ex.randomChar) extras.push(`🎰 랜덤 캐릭터: <b>${esc(ex.randomChar.name)}</b>`);

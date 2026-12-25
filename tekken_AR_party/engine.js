@@ -9,7 +9,9 @@ const pick = arr => arr[crypto.randomInt(arr.length)];
 const SIDES = ['p1', 'p2'];
 const other = s => (s === 'p1' ? 'p2' : 'p1');
 
-function createEngine({ deck, chars, state, rng }) {
+// hostBans: 밴한 캐릭터를 프로그램이 ban_p1 / ban_p2 로 기록하는지 (대회 · 방송용 O, 파티 X → 말로 정한 밴도 해제로 하나 풀 수 있게)
+// hostOpen(m): 엔진 밖에서 받는 입력(밴 · 운명 지정) 중 남은 것 [{ who, title }] — 남아 있으면 결과를 넣을 수 없음
+function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = null }) {
   const S = state;
   const R = rng || { int: n => crypto.randomInt(n) };
   const choose = arr => arr[R.int(arr.length)];
@@ -250,11 +252,14 @@ function createEngine({ deck, chars, state, rng }) {
     if (!S.featured) S.featured = m.id;
     log(`${roundText(m)} 증강 공개: ${S.players[m.p1].name}[${cardName(m.eff.p1)}] vs ${S.players[m.p2].name}[${cardName(m.eff.p2)}]`);
     for (const s of SIDES) notify(m[s], 'reveal', { matchId: m.id });
+    tellAsks(m);
     announce('reveal', { matchId: m.id });
     return m;
   }
   function rollExtras(m) {
     m.extras = m.extras || {};
+    // 서로 거울이면(둘 다 거울 · 모방한 거울) 운명의 장난처럼 랜덤 캐릭터로 양쪽 미러전, 점수가 바뀌면 다시 뽑음
+    if (SIDES.every(s => m.eff[s] === 'mirror') && !m.extras.mirrorChar) { m.extras.mirrorChar = { ...randomChar(), roulette: true, t: Date.now() }; m.notes.push(`거울 대 거울 → 운명의 장난: 양쪽 ${m.extras.mirrorChar.name} 미러전`); }
     for (const s of SIDES) {
       const rk = `rand_${s}`; if (m.extras[rk] && m.extras[rk].card !== m.eff[s]) delete m.extras[rk];   // 빼앗기·무효로 카드가 바뀌면 랜덤 캐릭터도 지움
       const c = card(m.eff[s]); if (!c) continue;
@@ -266,9 +271,9 @@ function createEngine({ deck, chars, state, rng }) {
   }
   // 도박사 · 모쿠진: 매 게임 카드 주인의 캐릭터를 랜덤으로 (rand_p1 / rand_p2)
   const SELF_RANDOM = { gambler: 1, mokujin: 1 };
-  // 캐릭터를 정하는 효과끼리 부딪칠 때: 모쿠진 > 운명 지정 > 랜덤(운명의 장난·모방한 거울 > 도박사) > 거울. 아래 효과는 '발동할 수 없었습니다' 안내
+  // 캐릭터를 정하는 효과끼리 부딪칠 때: 모쿠진 > 운명 지정 > 랜덤(운명의 장난·거울 대 거울 > 도박사) > 거울. 아래 효과는 '발동할 수 없었습니다' 안내
   function charRules(m) {
-    const ex = m.extras, mc = ex.mirrorChar, twistBy = SIDES.some(s => m.eff[s] === 'twist-of-fate') ? '운명의 장난' : '모방(거울)';
+    const ex = m.extras, mc = ex.mirrorChar, twistBy = SIDES.some(s => m.eff[s] === 'twist-of-fate') ? '운명의 장난' : '거울 대 거울';
     const once = (k, text) => { if (ex[k]) return; ex[k] = { t: Date.now(), text }; m.notes.push(text); };
     for (const s of SIDES) {
       const r = ex[`rand_${s}`], name = S.players[m[s]].name;
@@ -284,7 +289,7 @@ function createEngine({ deck, chars, state, rng }) {
   const BAN_CARDS = { 'char-ban': '캐릭터 밴', 'double-ban': '이중 밴', 'triple-ban': '삼중 밴' };
   function banBlocker(m, holder) {
     const t = other(holder), mc = m.extras && m.extras.mirrorChar;
-    if (mc && mc.roulette) return SIDES.some(s => m.eff[s] === 'twist-of-fate') ? '운명의 장난' : '모방(거울)';
+    if (mc && mc.roulette) return SIDES.some(s => m.eff[s] === 'twist-of-fate') ? '운명의 장난' : '거울 대 거울';
     if (m.eff[t] === 'mokujin') return '모쿠진';
     if (m.eff[t] === 'gambler') return '도박사';
     return null;
@@ -306,7 +311,7 @@ function createEngine({ deck, chars, state, rng }) {
     if (mc && mc.roulette) {
       const c = fresh(mc.id);
       m.extras.mirrorChar = { ...c, roulette: true, t: Date.now(), game: (mc.game || 1) + 1 };
-      const by = SIDES.some(s => m.eff[s] === 'twist-of-fate') ? '운명의 장난' : '모방(거울)';
+      const by = SIDES.some(s => m.eff[s] === 'twist-of-fate') ? '운명의 장난' : '거울 대 거울';
       m.notes.push(`🎰 ${by}: ${why || '새 게임'} — 이번 게임은 ${c.name} 미러전`);
       log(`${roundText(m)} ${by} 다시 뽑기: ${c.name}`); done = true;
     }
@@ -322,6 +327,7 @@ function createEngine({ deck, chars, state, rng }) {
 
   // ---------------- 공개 후 효과 (자동) ----------------
   const restricts = id => !!(card(id) || {}).restricts;
+  const SCOPE_CARDS = ['furry', 'mishima', 'robots', 'weapons'];   // 쓸 캐릭터 범위를 정하는 카드 — 그리고 아무 일도 없었다로 무효 (해제로는 못 풂)
   function applyMimic(m) {
     const ms = SIDES.filter(s => m.eff[s] === 'mimic');
     if (ms.length === 2) { m.notes.push('양쪽 모두 모방 — 서로 따라 해서 효과 없음'); m.eff = { p1: null, p2: null }; return; }
@@ -331,15 +337,22 @@ function createEngine({ deck, chars, state, rng }) {
       if (c.limited) { m.notes.push(`모방: ${c.name}은(는) 복사할 수 없어 효과 없음`); m.extras[`mimic_${s}`] = { none: true, t: Date.now() }; continue; }
       m.eff[s] = c.id; m.notes.push(`모방: ${S.players[m[s]].name}이(가) ${c.name} 복사`);
       m.extras[`mimic_${s}`] = { from: cardView('mimic'), to: cardView(c.id), t: Date.now() };
-      if (c.id === 'mirror') { m.extras.mirrorChar = { ...randomChar(), roulette: true, t: Date.now() }; m.notes.push(`거울 복사 → 랜덤 미러전: ${m.extras.mirrorChar.name}`); }
     }
   }
   function applyNothingHappened(m) {
     for (const s of SIDES) if (m.eff[s] === 'nothing-happened') {
       const t = other(s), id = m.eff[t];
-      if (id && restricts(id)) { m.notes.push(`그리고 아무 일도 없었다: ${S.players[m[t]].name}의 ${cardName(id)} 무효 — 평범한 게임`); m.extras[`nothing_${s}`] = { nullified: cardName(id), t: Date.now() }; m.eff[t] = null; }
+      if (id && (restricts(id) || SCOPE_CARDS.includes(id))) { m.notes.push(`그리고 아무 일도 없었다: ${S.players[m[t]].name}의 ${cardName(id)} 무효 — 평범한 게임`); m.extras[`nothing_${s}`] = { nullified: cardName(id), t: Date.now() }; m.eff[t] = null; }
       else { m.notes.push('그리고 아무 일도 없었다: 네, 정말 아무 일도 없었네요'); m.extras[`nothing_${s}`] = { none: true, t: Date.now() }; }
     }
+  }
+
+  // 증강이 무효 · 제거 · 빼앗김으로 사라지면 그 증강이 남긴 표시(주사위 · 봉인 · 밴 · 룰렛)와 남은 입력도 정리
+  function dropCard(m, side) {
+    for (const k of ['dice', 'seal', 'mirror', 'rand', 'ban', 'fate', 'stand']) delete m.extras[`${k}_${side}`];
+    if (m.extras.stand && m.extras.stand.side === side) delete m.extras.stand;   // 방송용 스탠드 술사
+    if (m.extras.mirrorChar && !SIDES.some(s => m.eff[s] === 'twist-of-fate') && !SIDES.every(s => m.eff[s] === 'mirror')) delete m.extras.mirrorChar;
+    for (const a of m.asks || []) if (a.holder === side && a.status === 'open') a.status = 'skipped';
   }
 
   // ---------------- 공개 후 입력 (asks) ----------------
@@ -350,8 +363,9 @@ function createEngine({ deck, chars, state, rng }) {
     m.asks = m.asks || [];
     if (m.asks.some(a => a.kind === kind && a.holder === holder && a.status !== 'skipped')) return;
     m.asks.push({ id: rid(), kind, side, holder, status: 'open', t: Date.now(), ...extra });
-    notify(m[side], 'ask', { matchId: m.id, kind, title: ASK_KO[kind] });
   }
+  // 지금 답할 차례가 된 입력만 선수에게 알림 (한 번씩)
+  function tellAsks(m) { for (const a of asksOpen(m)) { const raw = m.asks.find(x => x.id === a.id); if (raw.told) continue; raw.told = true; notify(m[a.side], 'ask', { matchId: m.id, kind: a.kind, title: ASK_KO[a.kind] }); } }
   function openAsks(m) {
     for (const s of SIDES) {
       const id = m.eff[s];
@@ -369,6 +383,7 @@ function createEngine({ deck, chars, state, rng }) {
     if (!id || !restricts(id)) return out;
     const ban = m.extras[`ban_${t}`], seal = m.extras[`seal_${t}`];
     if (ban && ban.chars && ban.chars.length) ban.chars.forEach(c => out.push({ k: 'ban:' + c.id, label: `캐릭터 밴 해제: ${c.ko || c.name}` }));
+    else if (BAN_CARDS[id] && !ban && !hostBans) out.push({ k: 'banOne', label: '캐릭터 밴 1개 해제 (어느 캐릭터인지 상대와 확인)' });
     else if (seal && seal.moves && seal.moves.length) seal.moves.forEach((mv, i) => out.push({ k: 'seal:' + i, label: `봉인 해제: ${mv}` }));
     else if (!/ban$/.test(id) && !['seal', 'great-seal'].includes(id)) out.push({ k: 'card', label: `${cardName(id)} 해제` });
     return out;
@@ -377,9 +392,13 @@ function createEngine({ deck, chars, state, rng }) {
   function asksOpen(m) {
     if (!m || !m.asks) return [];
     const open = m.asks.filter(a => a.status === 'open');
-    const busy = open.some(a => a.kind !== 'release') || Object.keys(m.extras || {}).some(k => /^ban_/.test(k) && m.extras[k] && !m.extras[k].chars);
+    const busy = open.some(a => a.kind !== 'release') || Object.keys(m.extras || {}).some(k => /^ban_/.test(k) && m.extras[k] && !m.extras[k].chars)
+      || (hostBans && SIDES.some(s => BAN_CARDS[m.eff[s]] && !m.extras[`ban_${s}`]));
     const out = [];
+    // 상대 증강을 없앨 수 있는 것부터: 금태양 → 스핑크스 → 나머지 → 해제. 앞 순서가 끝나야 다음 입력이 열림 (사라질 증강의 입력을 미리 받지 않게)
+    const rank = a => (a.kind === 'goldSun' ? 0 : /^sphinx/.test(a.kind) ? 1 : 2), first = Math.min(...open.map(rank));
     for (const a of open) {
+      if (rank(a) > first) continue;
       if (a.kind === 'release') {
         if (busy) continue;
         const opts = releaseOptions(m, a.holder);
@@ -426,7 +445,6 @@ function createEngine({ deck, chars, state, rng }) {
       else if (value === 'steal') gm.goldSunSteal(m, a.holder);
       else throw new Error('무효/뺏어오기 중에서 골라 주세요.');
       m.extras[`goldsun_${a.holder}`] = { mode: value, card: name, t: Date.now() };
-      for (const x of m.asks) if (x.holder === t && x.status === 'open') x.status = 'skipped';   // 상대 증강이 사라졌으니 상대 쪽 입력은 취소
       if (value === 'steal') { openAsks(m); }   // 빼앗은 증강에 공개 후 입력이 있으면 이어서
     } else if (a.kind === 'sphinxQ') {
       const q = String((value && value.q) || '').trim().slice(0, 200), ans = String((value && value.a) || '').toUpperCase();
@@ -436,7 +454,7 @@ function createEngine({ deck, chars, state, rng }) {
       m.extras[`sphinx_${a.holder}`] = { q, stage: 'answer', t: Date.now() };
       m.notes.push(`스핑크스: ${H.name}이(가) 문제를 냈어요 — ${T.name}이(가) O/X로 답하는 중${how}`);
       raw.status = 'done'; raw.answer = '(문제 제출)';
-      addAsk(m, 'sphinxA', other(a.holder), a.holder, { q, a: ans });
+      addAsk(m, 'sphinxA', other(a.holder), a.holder, { q, a: ans }); tellAsks(m);
       log(`${roundText(m)} ${m.notes[m.notes.length - 1]}`); announce('update', { matchId: m.id });
       return;
     } else if (a.kind === 'sphinxA') {
@@ -447,13 +465,14 @@ function createEngine({ deck, chars, state, rng }) {
       m.extras[`sphinx_${a.holder}`] = { q: raw.q, answer: raw.a, reply: v, correct, removed, removedCard: removed ? m.extras[`sphinxCard_${a.holder}`] || null : null, stage: 'done', t: Date.now() };
     } else if (a.kind === 'release') {
       const t = other(a.holder), o = (a.options || releaseOptions(m, a.holder)).find(x => x.k === value); if (!o) throw new Error('해제할 것을 골라 주세요.');
-      if (value.startsWith('ban:')) { const b = m.extras[`ban_${t}`]; b.chars = b.chars.filter(c => 'ban:' + c.id !== value); }
+      if (value === 'banOne') { /* 밴을 말로 정하는 프로그램: 표시만 남김 */ }
+      else if (value.startsWith('ban:')) { const b = m.extras[`ban_${t}`]; b.chars = b.chars.filter(c => 'ban:' + c.id !== value); }
       else if (value.startsWith('seal:')) { const sl = m.extras[`seal_${t}`]; sl.moves = sl.moves.filter((_, i) => 'seal:' + i !== value); }
-      else { m.eff[t] = null; }
+      else { m.eff[t] = null; dropCard(m, t); }
       m.extras[`release_${a.holder}`] = { label: o.label, t: Date.now() };
       m.notes.push(`해제: ${H.name} — ${o.label}${how}`);
     }
-    raw.status = 'done'; raw.answer = value;
+    raw.status = 'done'; raw.answer = value; tellAsks(m);
     log(`${roundText(m)} ${m.notes[m.notes.length - 1]}`);
     announce('update', { matchId: m.id });
     for (const s of SIDES) notify(m[s], 'matchUpdate', { matchId: m.id, note: m.notes[m.notes.length - 1] });
@@ -475,23 +494,22 @@ function createEngine({ deck, chars, state, rng }) {
       if (!id) throw new Error('상대에게 제거할 증강이 없습니다.');
       tp.card = null; toDiscard(id, '스핑크스로 제거');
       tp.cardLog.push({ t: Date.now(), card: null, how: '스핑크스로 제거됨' });
-      m.eff[t] = null; m.notes.push(`스핑크스 성공: ${tp.name}의 ${cardName(id)} 제거`);
+      m.eff[t] = null; dropCard(m, t); m.notes.push(`스핑크스 성공: ${tp.name}의 ${cardName(id)} 제거`);
       notify(tp.id, 'card', { card: null, how: '스핑크스로 제거됨' });
     },
     sphinxFail(m, holder) { m.notes.push(`스핑크스 실패: ${S.players[m[other(holder)]].name}이(가) 정답을 맞힘`); },
     // 금태양: 무효 또는 빼앗기 (대진 한정)
-    goldSunNullify(m, holder) { const t = other(holder); m.notes.push(`금태양: ${S.players[m[t]].name}의 ${cardName(m.eff[t])} 무효 (이번 대진)`); m.eff[t] = null; },
-    goldSunSteal(m, holder) { const t = other(holder); m.notes.push(`금태양: ${S.players[m[t]].name}의 ${cardName(m.eff[t])}을(를) 빼앗음 (이번 대진)`); m.eff[holder] = m.eff[t]; m.eff[t] = null; rollExtras(m); },
+    goldSunNullify(m, holder) { const t = other(holder); m.notes.push(`금태양: ${S.players[m[t]].name}의 ${cardName(m.eff[t])} 무효 (이번 대진)`); m.eff[t] = null; dropCard(m, t); },
+    goldSunSteal(m, holder) { const t = other(holder); m.notes.push(`금태양: ${S.players[m[t]].name}의 ${cardName(m.eff[t])}을(를) 빼앗음 (이번 대진)`); const id = m.eff[t]; m.eff[t] = null; m.eff[holder] = id; dropCard(m, t); rollExtras(m); blockBans(m); },
     // 모방: 상대 카드 복사 (스탠드 술사·원등룰은 불가, 거울 복사는 랜덤 미러전)
     mimic(m, holder) {
       const t = other(holder), c = card(m.eff[t]);
       if (!c) throw new Error('복사할 증강이 없습니다.');
       if (c.limited) throw new Error(`${c.name}은(는) 복사할 수 없습니다.`);
       m.eff[holder] = c.id; m.notes.push(`모방: ${c.name} 복사`);
-      if (c.id === 'mirror') { m.extras.mirrorChar = randomChar(); m.notes.push(`거울 복사 → 랜덤 미러전: ${m.extras.mirrorChar.name}`); }
       rollExtras(m);
     },
-    nullify(m, side) { m.notes.push(`운영자: ${S.players[m[side]].name}의 ${cardName(m.eff[side])} 무효 (이번 대진)`); m.eff[side] = null; },
+    nullify(m, side) { m.notes.push(`운영자: ${S.players[m[side]].name}의 ${cardName(m.eff[side])} 무효 (이번 대진)`); m.eff[side] = null; dropCard(m, side); },
     restore(m, side) { m.eff[side] = S.players[m[side]].card; m.notes.push(`운영자: ${S.players[m[side]].name} 증강 원래대로`); rollExtras(m); },
     coin(m, side, call) {
       const res = R.int(2) === 0 ? '앞' : '뒤';
@@ -530,6 +548,7 @@ function createEngine({ deck, chars, state, rng }) {
     if (m.status !== 'revealed') throw new Error('공개가 끝나지 않았습니다 (너 입양 선택 대기).');
     const open = asksOpen(m);
     if (open.length) throw new Error(`공개 후 입력이 남아 있어요: ${S.players[m[open[0].side]].name} — ${ASK_KO[open[0].kind]}`);
+    const host = hostOpen ? hostOpen(m) : []; if (host.length) throw new Error(`공개 후 입력이 남아 있어요: ${host[0].who} — ${host[0].title}`);
     m.winner = side; m.status = 'done'; m.doneAt = Date.now();
     const W = S.players[m[side]], L = S.players[m[other(side)]];
     // 원등룰: 이 대진이 끝나면 대회에서 제외
@@ -672,7 +691,7 @@ function createEngine({ deck, chars, state, rng }) {
     S, card, cardName, cardView, tierOf, normName, rkey,
     ensurePlayer, removePlayer, playerByName, assignAll, redraw, assign, draw, toDiscard,
     createMatch, reveal, canReveal, gmAction, setWinner, undoWinner, resolvePending, offerLoserPick, rereveal, rerollRandomChar, activeMatchOf, matchView, log, notify, announce,
-    drawOptions, pendingAsks, answerAsk, skipAsks, asksOpen: mid => { const m = matchOf(mid); return m ? asksOpen(m) : []; }, ASK_KO,
+    drawOptions, tellAsks, pendingAsks, answerAsk, skipAsks, asksOpen: mid => { const m = matchOf(mid); return m ? asksOpen(m) : []; }, ASK_KO,
   };
 }
 
