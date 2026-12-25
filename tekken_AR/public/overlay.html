@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><title>증강 오버레이</title>
-<script src="/common.js"></script><script src="/sfx.js"></script>
+<script src="/common.js"></script><script src="/sfx.js"></script><script src="/coin-fx.js"></script>
 <style>
   html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font-family: "Pretendard", "Malgun Gothic", sans-serif; color: #fff; }
   #stage { position: absolute; inset: 0; transition: opacity .4s; }
@@ -44,6 +44,12 @@
 <div id="popup"><div class="small" id="popSmall"></div><div class="big" id="popBig"></div></div>
 <script>
 let lastMatch = null, lastOpen = false, seenCoin = 0, seenDice = 0, seenRandom = 0, popT;
+function coinShow(m, c) {   // 운명의 화살 동전 연출 (coin-fx.js) — 없으면 예전 팝업
+  const sub = c.by ? `${m[c.by].name}${c.call ? ' — ' + c.call + ' 선택' : ''}` : '';
+  const winner = c.winner ? `${m[c.winner].name} 대진 승리` : '';
+  if (typeof CoinFX !== 'undefined') return CoinFX.play({ result: c.result, sub, winner });
+  return null;
+}
 function popup(small, big) { SFX.play(small.includes('동전') || small.includes('화살') ? 'coin' : small.includes('주사위') ? 'dice' : 'shine'); $('#popSmall').textContent = small; $('#popBig').textContent = big; $('#popup').className = 'show'; clearTimeout(popT); popT = setTimeout(() => $('#popup').className = '', 4500); }
 function fillSide(el, side, open, showEffect, won) {
   el.querySelector('.pname').innerHTML = esc(side.name) + (won ? '<span class="crown">🏆</span>' : '');
@@ -72,7 +78,7 @@ function render(v) {
   }
   $('#extras').innerHTML = chips.map(c => `<div class="chip">${c}</div>`).join('');
   // 동전·주사위·랜덤 캐릭터는 새로 나올 때 크게 띄움
-  if (ex.coin && ex.coin.t > seenCoin) { seenCoin = ex.coin.t; popup('🪙 운명의 화살', ex.coin.result + (ex.coin.winner ? ' → ' + m[ex.coin.winner].name + ' 승' : '')); }
+  if (ex.coin && ex.coin.t > seenCoin) { seenCoin = ex.coin.t; if (coinShow(m, ex.coin) == null) popup('🪙 운명의 화살', ex.coin.result + (ex.coin.winner ? ' → ' + m[ex.coin.winner].name + ' 승' : '')); }
   if (ex.lastDice && ex.lastDice.t > seenDice) { seenDice = ex.lastDice.t; popup(`🎲 주사위 (1~${ex.lastDice.sides})${ex.lastDice.by ? ' · ' + m[ex.lastDice.by].name : ''}`, String(ex.lastDice.value)); }
   if (ex.randomChar && ex.randomChar.t > seenRandom) { seenRandom = ex.randomChar.t; popup('🎰 랜덤 캐릭터' + (ex.randomChar.by ? ' · ' + m[ex.randomChar.by].name : ''), ex.randomChar.name); }
   lastOpen = open;

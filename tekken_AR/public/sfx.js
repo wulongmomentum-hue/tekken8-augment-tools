@@ -96,6 +96,28 @@ const SFX = (() => {
     pop: t => { punch(t, 0.5); osc('square', 900, 1300, t, 0.06, 0.08); },
     popDown: t => { swipe(t, 0, 0, 0.15, 0.3); osc('square', 700, 350, t, 0.08, 0.06); },
     coin: t => { clang(t, 1400, 0.25); clang(t + 0.14, 1750, 0.22); punch(t + 0.5, 0.4); },
+    // 운명의 화살 동전: 엄지로 튕기는 "팅~" (돌면서 소리가 떨리며 길게 울림)
+    coinFlick: t => {
+      nz(t, 0.018, 0.9, 'highpass', 2500, 7000);   // 손톱에 튕기는 딱
+      const trem = ctx.createGain(), lfo = ctx.createOscillator(), depth = ctx.createGain();
+      lfo.frequency.setValueAtTime(26, t); lfo.frequency.exponentialRampToValueAtTime(9, t + 1.3); depth.gain.value = 0.45;
+      lfo.connect(depth); depth.connect(trem.gain); trem.gain.value = 0.55; trem.connect(out());
+      [[3150, 0.16, 1.4], [5020, 0.09, 1.0], [6870, 0.05, 0.7], [8450, 0.03, 0.45]].forEach(([f, pk, d]) => {
+        const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(f, t); o.frequency.linearRampToValueAtTime(f * 0.996, t + d);
+        env(g, t, 0.003, pk, d); o.connect(g); g.connect(trem); o.start(t); o.stop(t + d + 0.1);
+      });
+      lfo.start(t); lfo.stop(t + 1.5);
+    },
+    // 착지: 툭 떨어져 땡그랑 + 점점 빨라지는 달그락 (동전이 눕기 전 흔들림)
+    coinLand: t => {
+      nz(t, 0.05, 0.7, 'lowpass', 1800, 300); osc('sine', 260, 90, t, 0.12, 0.35);
+      [[3600, 0.14, 0.5], [5400, 0.07, 0.35], [7900, 0.04, 0.25]].forEach(([f, pk, d]) => osc('sine', f, f * 0.99, t, d, pk));
+      let tt = t + 0.16, gap = 0.12;
+      for (let i = 0; i < 11; i++) { const pk = 0.12 * (1 - i / 13); nz(tt, 0.012, pk * 2, 'bandpass', 4200, 3800, { q: 6 }); osc('sine', 3300 + (i % 2) * 450, 3200, tt, 0.06, pk * 0.5); tt += gap; gap *= 0.8; }
+      nz(tt + 0.02, 0.04, 0.25, 'lowpass', 2500, 400);
+    },
+    // 결과 공개: 반짝 + 묵직한 확정음
+    coinReveal: t => { punch(t, 0.8); boom(t, 85, 0.8, 0.6); stab(t + 0.02, [262, 330, 392], 0.08, 0.8); shatter(t + 0.03, 0.25); },
     dice: t => { for (let i = 0; i < 8; i++) { const tt = t + i * 0.065 + Math.random() * 0.02; nz(tt, 0.04, 0.5, 'bandpass', 2200, 1500, { q: 3, pan: Math.random() - 0.5 }); osc('sine', 600 + Math.random() * 400, 300, tt, 0.04, 0.1); } punch(t + 0.6, 0.7); },
     // 등급별 공개음
     reveal_silver: t => { punch(t, 0.8); clang(t, 520, 0.3); },

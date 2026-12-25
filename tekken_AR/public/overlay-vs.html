@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><title>증강 대진 공개 (배경 있음)</title>
-<script src="/common.js"></script><script src="/scoreboard.js"></script><script src="/sfx.js"></script>
+<script src="/common.js"></script><script src="/scoreboard.js"></script><script src="/sfx.js"></script><script src="/coin-fx.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&display=swap" rel="stylesheet">
 <style>
   html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font-family: "Pretendard", "Malgun Gothic", sans-serif; color: #fff; }
@@ -218,10 +218,20 @@ function chipList(v, open) {
   }
   return chips;
 }
+function coinShow(m, c) {   // 운명의 화살 동전 연출 (coin-fx.js) — 없으면 예전 팝업
+  const sub = c.by ? `${m[c.by].name}${c.call ? ' — ' + c.call + ' 선택' : ''}` : '';
+  const winner = c.winner ? `${m[c.winner].name} 대진 승리` : '';
+  if (typeof CoinFX !== 'undefined') return CoinFX.play({ result: c.result, sub, winner });
+  return null;
+}
 function popups(v) {
   const m = v.match, ex = m.extras || {};
   const pop = (k, t, s, b) => { if (t && t > (seen[k] || 0)) { const first = seen[k] === undefined; seen[k] = t; if (!first) { SFX.play(k === 'coin' ? 'coin' : k === 'dice' ? 'dice' : 'shine'); $('#popS').textContent = s; $('#popB').textContent = b; $('#popup').className = 'show'; clearTimeout(pop.h); pop.h = setTimeout(() => $('#popup').className = '', 4500); } } else if (seen[k] === undefined) seen[k] = t || 0; };
-  pop('coin', ex.coin && ex.coin.t, '🪙 운명의 화살', ex.coin ? ex.coin.result + (ex.coin.winner ? ' → ' + m[ex.coin.winner].name + ' 승' : '') : '');
+  if (typeof CoinFX !== 'undefined') {   // 운명의 화살: 동전 튕기기 연출
+    const ct = ex.coin && ex.coin.t;
+    if (ct && ct > (seen.coin || 0)) { const first = seen.coin === undefined; seen.coin = ct; if (!first) coinShow(m, ex.coin); }
+    else if (seen.coin === undefined) seen.coin = ct || 0;
+  } else pop('coin', ex.coin && ex.coin.t, '🪙 운명의 화살', ex.coin ? ex.coin.result + (ex.coin.winner ? ' → ' + m[ex.coin.winner].name + ' 승' : '') : '');
   pop('dice', ex.lastDice && ex.lastDice.t, '🎲 주사위', ex.lastDice ? String(ex.lastDice.value) : '');
   pop('rc', ex.randomChar && ex.randomChar.t, '🎰 랜덤 캐릭터', ex.randomChar ? ex.randomChar.name : '');
   for (const s of ['p1', 'p2']) {
