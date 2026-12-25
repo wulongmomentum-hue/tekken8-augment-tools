@@ -23,8 +23,14 @@ const FX = (() => {
   #fx .banner .ox{display:flex;justify-content:center;gap:60px;margin-top:20px;font-family:'Black Han Sans',sans-serif;font-size:120px}#fx .banner .ox span{width:180px;height:180px;border-radius:30px;display:grid;place-items:center;border:5px solid #333;color:#666}
   #fx .banner .ox span.pick{border-color:#fff;color:#fff;box-shadow:0 0 40px #fff}#fx .banner .ox span.right{border-color:#3be38a;color:#3be38a;box-shadow:0 0 50px #3be38a}#fx .banner .ox span.wrong{border-color:#ff3b4f;color:#ff3b4f;box-shadow:0 0 50px #ff3b4f}
   #fx .banner .r{font-family:'Black Han Sans',sans-serif;font-size:64px;margin-top:14px}
-  #fx .one{position:absolute;inset:0;display:grid;place-items:center;background:radial-gradient(circle,rgba(255,200,60,.55),rgba(255,120,0,.15) 45%,transparent 70%);opacity:0}
-  #fx .one.on{animation:fxOne 4.2s ease-out forwards}#fx .one .t{font-family:'Black Han Sans',sans-serif;font-size:200px;color:#fff;text-shadow:0 0 40px #ffb02e,0 0 120px #ff6a00,0 10px 0 #5a2c00}#fx .one .s{font-size:54px;font-weight:900;color:#ffe08a;text-align:center;margin-top:-30px;text-shadow:0 4px 12px #000}
+  /* 원등룰: 라운드 등 다섯 개가 하나씩 꺼지고 마지막 하나만 남음 */
+  #fx .one{position:absolute;inset:0;opacity:0;transition:opacity .35s}#fx .one.on{opacity:1}#fx .one .bk{position:absolute;inset:0;background:#050609;opacity:.93}
+  #fx .one .lps{position:absolute;left:0;right:0;top:400px;display:flex;justify-content:center;gap:56px}
+  #fx .one .lp{width:170px;height:170px;box-sizing:border-box;border-radius:50%;border:8px solid #4a3a22;background:radial-gradient(circle at 42% 36%,#fff6d8,#ffb52e 45%,#d96a00);box-shadow:0 0 70px rgba(255,160,30,.65)}
+  #fx .one .lp.off{background:#14120f;box-shadow:none;border-color:#2a251d}#fx .one .lp.gone{opacity:0;transition:opacity .35s}
+  #fx .one .lp.last{transform:translate(452px,-120px) scale(1.7);transition:transform .65s cubic-bezier(.3,0,.2,1)}
+  #fx .one .tx{position:absolute;left:0;right:0;top:505px;text-align:center;opacity:0;transform:scale(1.25)}#fx .one .tx.on{opacity:1;transform:none;transition:transform .22s ease-out,opacity .12s}
+  #fx .one .t{font-family:'Black Han Sans',sans-serif;font-size:200px;color:#fff;text-shadow:0 0 40px #ffb02e,0 0 120px #ff6a00,0 10px 0 #5a2c00}#fx .one .s{font-size:54px;font-weight:900;color:#ffe08a;text-align:center;margin-top:-30px;text-shadow:0 4px 12px #000}
   .slot.fx-glow{animation:fxGlow 1s ease-in-out infinite alternate}.slot.fx-spin .front{animation:fxSpin .8s ease-in-out}
   .slot.fx-oneround{animation:fxGold 1.2s ease-in-out infinite alternate}
   .slot.fx-crack .front{animation:fxCrack 1.6s forwards}.slot.fx-crack::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(115deg,transparent 0 60px,rgba(255,255,255,.9) 60px 63px,transparent 63px 140px),repeating-linear-gradient(25deg,transparent 0 90px,rgba(255,255,255,.7) 90px 92px,transparent 92px 170px);mix-blend-mode:screen;animation:fxCrackLines 1.6s forwards;border-radius:22px}
@@ -36,7 +42,7 @@ const FX = (() => {
   @keyframes fxMighty{from{filter:drop-shadow(0 0 12px #b57cff)}to{filter:drop-shadow(0 0 70px #b57cff) brightness(1.35)}}
   @keyframes fxPulse{50%{transform:scale(1.15)}}@keyframes fxSlash{0%{transform:rotate(-30deg) scaleX(0)}100%{transform:rotate(-30deg) scaleX(1.4);opacity:0}}
   @keyframes fxRoll{0%{transform:rotate(0) scale(1)}50%{transform:rotate(180deg) scale(.88)}100%{transform:rotate(360deg) scale(1)}}@keyframes fxLand{0%{transform:scale(1.6) rotate(-20deg)}100%{transform:scale(1) rotate(0)}}
-  @keyframes fxOne{0%{opacity:0;transform:scale(1.8)}12%{opacity:1;transform:scale(1)}80%{opacity:1}100%{opacity:0}}
+  
   @keyframes fxGlow{from{filter:drop-shadow(0 0 0 #fff)}to{filter:drop-shadow(0 0 40px #fff) brightness(1.4)}}@keyframes fxGold{from{filter:drop-shadow(0 0 10px #ffb02e)}to{filter:drop-shadow(0 0 60px #ffb02e) brightness(1.25)}}
   @keyframes fxSpin{0%{transform:rotateY(0)}50%{transform:rotateY(90deg) scale(1.1);filter:brightness(3)}100%{transform:rotateY(0)}}
   @keyframes fxCrack{0%{filter:none}35%{filter:brightness(1.6) saturate(0)}70%{transform:translateY(0) rotate(0);opacity:1}100%{transform:translateY(260px) rotate(9deg);opacity:0}}@keyframes fxCrackLines{0%{opacity:0}30%{opacity:1}70%{opacity:1}100%{opacity:0}}`;
@@ -75,11 +81,14 @@ const FX = (() => {
 
   async function oneRound(m) {
     const s = ['p1', 'p2'].find(x => m[x].card && m[x].card.id === 'one-round'); if (!s) return;
-    snd('charge'); await wait(300);
-    const o = el('one', `<div><div class="t">⚡ 원등룰 ⚡</div><div class="s">${E(m[s].name)} — 맨 첫 라운드를 이기면 대진 승리!</div></div>`);
-    void o.offsetWidth; o.classList.add('on'); snd('slam'); api.hit(); await wait(250); snd('impact'); api.hit(); await wait(350); snd('shine');
+    const o = el('one', `<div class="bk"></div><div class="lps">${'<div class="lp"></div>'.repeat(5)}</div><div class="tx"><div class="t">⚡ 원등룰 ⚡</div><div class="s">${E(m[s].name)} — 맨 첫 라운드를 이기면 대진 승리!</div></div>`);
+    const lp = o.querySelectorAll('.lp'); void o.offsetWidth; o.classList.add('on'); await wait(1100);
+    for (const i of [4, 3, 2, 1]) { lp[i].classList.add('off'); snd('lampOff'); await wait(i === 2 ? 620 : 420); }   // 오른쪽부터 하나씩 꺼짐
+    await wait(500); snd('lampOne'); for (const i of [1, 2, 3, 4]) lp[i].classList.add('gone');
+    lp[0].classList.add('last'); await wait(650);   // 남은 하나가 가운데로
+    snd('slam'); api.hit(); o.querySelector('.tx').classList.add('on');
     slot(s) && slot(s).classList.add('fx-oneround');
-    await wait(3700); o.remove();
+    await wait(3000); o.classList.remove('on'); await wait(350); o.remove();
   }
   async function forceReroll(m) {
     const ex = m.extras; if (!ex.forceReroll) return;
