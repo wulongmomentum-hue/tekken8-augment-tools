@@ -99,6 +99,9 @@ const liveFirst = list => [...list.filter(m => m.status !== 'done'), ...list.fil
 // 대진마다 몇 판: 기본 설정, 결승(그랜드 파이널 포함)은 따로 고를 수 있음 (ADR 0020)
 const isFinalRound = round => /^(결승|그랜드\s*파이널)/.test(String(round || '').trim());
 const bestOfFor = m => (S.settings.finalBestOf && isFinalRound(m.round)) ? S.settings.finalBestOf : (S.settings.bestOf || 3);
+const needWins = m => Math.ceil(bestOfFor(m) / 2);
+// 점수판이 승리 조건에 닿은 쪽 (없으면 null) — 결과 보내기 버튼 (ADR 0025)
+const boardWinner = m => (m && S.board && S.board.mid === m.id ? ['p1', 'p2'].find(s => S.board[s] >= needWins(m)) : null) || null;
 function closeLoserPick(m, why) { const p = loserOf(m); if (p) { p.pending = null; E.log(`${p.name}: 패배 후 선택 닫음 (${why}) — 지금 카드 유지`, p.id); } }
 const loserOf = m => [m.p1, m.p2].map(P).find(p => p && p.pending && p.pending.type === 'loserPick' && p.pending.matchId === m.id) || null;
 function pendingView(p) {
@@ -130,7 +133,7 @@ function adminView() {
     rev: S.rev, tournament: S.tournament, tonamelUrl: S.tonamelUrl, autoSync: S.autoSync, settings: S.settings, lastSync, board: S.board || null,
     tiers: deck.tiers, tierCounts: counts, cards: deck.cards.map(c => ({ id: c.id, name: c.name, tier: c.tier, limited: !!c.limited })),
     players: S.order.map(P).filter(Boolean).map(playerRow),
-    matches: liveFirst(S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? picks.merge(m) : [], loserPending: loserOf(m) ? loserOf(m).name : null }))),
+    matches: liveFirst(S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? picks.merge(m) : [], loserPending: loserOf(m) ? loserOf(m).name : null, needWins: needWins(m), boardWinner: m.status === 'revealed' ? boardWinner(m) : null }))),
     discard: S.discard.map(E.cardView), removed: S.removed.map(E.cardView), featured: S.featured, overlay: S.overlay, breakInfo: breakView(),
     log: S.log.slice(-60).reverse().map(l => ({ t: l.t, text: l.text })),
     discord: { ...bot.status(), config: bot.publicConfig(), roster: S.roster, unmatched: S.order.map(P).filter(p => p && !idOf(p.name)).map(p => p.name) },
@@ -259,15 +262,18 @@ const adminOps = {
     const m = S.featured && S.matches[S.featured]; if (!m) throw new Error('📺 방송 중인 대진이 없어요.'); if (!['p1', 'p2'].includes(side)) throw new Error('잘못된 요청');
     if (!S.board || S.board.mid !== m.id) S.board = { mid: m.id, p1: 0, p2: 0 };
     const up = Number(d) > 0, ls = side === 'p1' ? 'p2' : 'p1';
+    if (up && boardWinner(m)) throw new Error(`이미 ${needWins(m)}승으로 끝난 대진이에요. "결과 보내기"를 누르거나, 잘못 눌렀으면 −로 고쳐 주세요.`);
     if (up) { const lp = loserOf(m); if (lp) throw new Error(`${lp.name} 님의 패배 후 선택(유지 / 새 카드)을 먼저 마쳐 주세요. 안 되면 "자동 유지".`); }
-    S.board[side] = Math.max(0, Math.min(99, S.board[side] + (up ? 1 : -1)));
+    const pts = up && m.status === 'revealed' && m.eff && m.eff[side] === 'gambler' ? 2 : 1;   // 도박사: 이기면 한 게임을 2승으로 침 (승리 조건은 넘지 않음)
+    S.board[side] = up ? Math.min(Math.max(needWins(m), S.board[side]), S.board[side] + pts) : Math.max(0, S.board[side] - 1);
+    if (pts > 1) E.log(`🎲 도박사: ${P(m[side]).name} 승리를 2승으로 침`);
     if (up) {
-      E.rerollRandomChar(m.id, `점수 ${S.board.p1}:${S.board.p2}`);   // 점수가 오르면(새 게임) 운명의 장난 다시 뽑기
+      if (!boardWinner(m)) E.rerollRandomChar(m.id, `점수 ${S.board.p1}:${S.board.p2}`);   // 점수가 오르면(새 게임) 운명의 장난 다시 뽑기
       // 판에서 진 쪽: 다음 판 전에 지금 카드 유지 / 새 카드 2장 중 하나 (대진이 끝나는 판이면 묻지 않음) — ADR 0020
-      const need = Math.ceil(bestOfFor(m) / 2);
-      if (S.settings.loserPick !== false && S.board[side] < need && m.status === 'revealed') { try { E.offerLoserPick(m.id, ls); } catch (e) { E.log(`패배 후 선택을 열지 못함: ${e.message}`); } }
+      if (S.settings.loserPick !== false && !boardWinner(m) && m.status === 'revealed') { try { E.offerLoserPick(m.id, ls); } catch (e) { E.log(`패배 후 선택을 열지 못함: ${e.message}`); } }
     } else closeLoserPick(m, '점수 되돌림');   // 점수를 내리면 그 판 때문에 열린 선택은 닫음 (지금 카드 유지)
   },
+  boardFinish({ mid }) { const m = S.matches[mid], w = boardWinner(m); if (!w) throw new Error('점수판이 아직 승리 조건에 닿지 않았어요.'); adminOps.winner({ mid, side: w }); },   // 점수판 점수 그대로 결과 확정
   loserAuto() { const m = S.featured && S.matches[S.featured]; const p = m && loserOf(m); if (!p) throw new Error('패배 후 선택을 기다리는 선수가 없어요.'); E.resolvePending(p.id, 'auto'); },   // 지금 카드 유지로 처리
   boardReset() { const m = S.featured && S.matches[S.featured]; S.board = m ? { mid: m.id, p1: 0, p2: 0 } : null; },
   sideSwap() { S.overlay = { ...S.overlay, sideSwap: !(S.overlay && S.overlay.sideSwap) }; },   // 경기 중 표시 좌우 바꾸기 (철권에서 왼쪽 선수가 2P일 때)
