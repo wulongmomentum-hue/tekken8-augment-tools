@@ -21,7 +21,8 @@ const AsksUI = (() => {
         `<button class="go primary ask-go" data-ask-go="${a.id}" data-kind="seal" data-n="${a.n}">봉인 공개</button>`;
     } else if (a.kind === 'mirror') {
       body = `<div class="ask-sub">이번에 쓸 내 캐릭터를 골라 주세요. 상대는 이 캐릭터로 미러전을 해야 해요.</div>
-        <select class="ask-in" data-draft="${k('c')}"><option value="">— 캐릭터 고르기 —</option>${(a.chars || []).map(c => `<option value="${E(c.id)}" ${drafts[k('c')] === c.id ? 'selected' : ''}>${E(c.ko)}</option>`).join('')}</select>
+        <select class="ask-in" data-draft="${k('c')}"><option value="">— 캐릭터 고르기 —</option>${(a.chars || []).map(c => `<option value="${E(c.id)}" ${drafts[k('c')] === c.id ? 'selected' : ''}>${E(c.ko)}${c.dlc ? ' (유료 DLC)' : ''}</option>`).join('')}</select>
+        <div class="ask-sub">⚠ 유료(DLC) 캐릭터는 상대에게 없을 수 있어요. 없으면 그 게임은 상대 패배로 처리돼요.</div>
         <button class="go primary ask-go" data-ask-go="${a.id}" data-kind="mirror">확정</button>`;
     } else if (a.kind === 'sphinxQ') {
       const ans = drafts[k('a')] || '';
@@ -33,11 +34,15 @@ const AsksUI = (() => {
       const on = chosen(a.id), sub = a.kind === 'ban' ? '상대가 이번 대진에서 쓸 수 없는 캐릭터를 골라 주세요. 바로 공개돼요.' : '이번 대진에서 내가 쓸 후보예요. 다 내면 상대가 그중 1개를 고르고, 나는 그 캐릭터를 써야 해요. 퍼리 애호가 등으로 쓸 수 없는 캐릭터는 내지 마세요.';
       body = `<div class="ask-sub">${sub}</div><div class="ask-chars">${(a.chars || []).map(c => `<button class="ask-char ${on.includes(c.id) ? 'on' : ''}" data-ask-char="${a.id}" data-n="${a.n}" data-v="${E(c.id)}">${E(c.ko)}</button>`).join('')}</div>
         <button class="go primary ask-go" data-ask-go="${a.id}" data-kind="chars" data-n="${a.n}">${a.kind === 'ban' ? '밴 확정' : '후보 내기'} (<span data-ask-cnt="${a.id}">${on.length}</span>/${a.n})</button>${onBehalf ? rnd(a) : ''}`;
+    } else if (a.kind === 'stand') {
+      body = `<div class="ask-sub">이번 대진을 대신 플레이할 사람이에요. 주최자도 괜찮아요. 목록에 없으면 이름을 적어 주세요.</div>
+        <div class="ask-row">${(a.options || []).map(o => `<button class="small ask-opt" data-ask-pick="${a.id}" data-v="${E(o.k)}">${E(o.label)}</button>`).join('')}</div>
+        <div class="ask-row"><input class="ask-in" style="flex:1;min-width:140px" data-draft="${k('n')}" maxlength="24" placeholder="이름 직접 적기" value="${val(k('n'))}"><button class="go primary ask-go" data-ask-go="${a.id}" data-kind="stand">이 사람으로</button></div>`;
     } else {
       // 고르기: 금태양 · 해제 · 스핑크스 답
       const q = a.kind === 'sphinxA' ? `<div class="ask-q">Q. ${E(a.question)}</div>` : '';
-      const sub = a.kind === 'release' ? '<div class="ask-sub">지금 내게 걸린 제약 중 하나를 풀 수 있어요.</div>' : a.kind === 'fatePick' ? '<div class="ask-sub">상대가 낸 후보예요. 상대는 이번 대진 내내 이 캐릭터를 써야 해요.</div>' : a.kind === 'sphinxA' ? '<div class="ask-sub">틀리면 내 증강이 제거돼요!</div>' : '';
-      body = q + sub + `<div class="ask-row">${(a.options || []).map(o => `<button class="go primary ask-opt" data-ask-pick="${a.id}" data-v="${E(o.k)}">${E(o.label)}</button>`).join('')}${onBehalf && a.kind === 'fatePick' ? rnd(a) : ''}</div>`;
+      const sub = a.kind === 'release' ? '<div class="ask-sub">지금 내게 걸린 제약 중 하나를 풀 수 있어요.</div>' : a.kind === 'arrow' ? '<div class="ask-sub">고르는 즉시 동전을 던져요. 고른 면이 나오면 이 대진을 이기고, 아니면 져요.</div>' : a.kind === 'fatePick' ? '<div class="ask-sub">상대가 낸 후보예요. 상대는 이번 대진 내내 이 캐릭터를 써야 해요.</div>' : a.kind === 'sphinxA' ? '<div class="ask-sub">틀리면 내 증강이 제거돼요!</div>' : '';
+      body = q + sub + `<div class="ask-row">${(a.options || []).map(o => `<button class="go primary ask-opt" data-ask-pick="${a.id}" data-v="${E(o.k)}">${E(o.label)}</button>`).join('')}${onBehalf && ['fatePick', 'arrow'].includes(a.kind) ? rnd(a) : ''}</div>`;
     }
     return `<div class="ask">${head}${body}</div>`;
   }
@@ -88,6 +93,7 @@ const AsksUI = (() => {
         const nm = [...go.closest('.ask').querySelectorAll('.ask-char.on')].map(b => b.textContent).join(', '); if (!confirm(`${nm} — 이대로 정할까요?`)) return;
       }
       if (kind === 'mirror') value = k('c');
+      if (kind === 'stand') value = k('n').trim();
       if (kind === 'sphinxQ') value = { q: k('q').trim(), a: k('a') };
     }
     const btns = document.querySelectorAll(`[data-ask-pick="${id}"],[data-ask-go="${id}"]`); btns.forEach(b => b.disabled = true);

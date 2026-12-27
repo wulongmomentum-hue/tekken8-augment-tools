@@ -2,7 +2,7 @@
 // 밴픽 프로그램(tekken8-banpick)의 점수판과 같은 규칙:
 //   - 기본 디자인 "사선 패널"은 그림 없이 public/scoreboard.js 가 그림 (id: default)
 //   - public/skins/<폴더>/ 에 BoxTeam1p/2p.png · BoxScore1p/2p.png · BoxStage.png (+ 선택 mask-rounds.png, skin.json)를 넣으면 스킨으로 인식
-//   - 고른 스킨은 scoreboard.json 에 저장 (실행 중 생기는 파일)
+//   - 고른 스킨과 등장 애니메이션은 scoreboard.json 에 저장 (실행 중 생기는 파일)
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -24,8 +24,10 @@ function pngSize(file) {
 module.exports = function createSkins(root) {
   const DIR = path.join(root, 'public', 'skins');
   const SAVE = path.join(root, 'scoreboard.json');
-  let cur = 'default';
-  try { const s = JSON.parse(fs.readFileSync(SAVE, 'utf8')).skin; if (typeof s === 'string' && (s === 'default' || ID_RE.test(s))) cur = s; } catch {}
+  let cur = 'default', anim = 'slide', replay = 0;   // anim: 등장 애니메이션, replay: 조작 화면 [▶ 미리보기]를 누른 횟수 (저장 안 함)
+  const ANIMS = ['slide', 'drop', 'none'];
+  const save = () => { try { fs.writeFileSync(SAVE, JSON.stringify({ skin: cur, anim }, null, 2)); } catch {} };
+  try { const j = JSON.parse(fs.readFileSync(SAVE, 'utf8')), s = j.skin; if (ANIMS.includes(j.anim)) anim = j.anim; if (typeof s === 'string' && (s === 'default' || ID_RE.test(s))) cur = s; } catch {}
 
   // 스킨 목록: 기본 디자인 + 그림이 하나라도 있는 폴더
   function list() {
@@ -56,8 +58,13 @@ module.exports = function createSkins(root) {
       id = String(id || 'default');
       if (!exists(id)) throw new Error('없는 스킨입니다: ' + id);
       cur = id;
-      try { fs.writeFileSync(SAVE, JSON.stringify({ skin: cur }, null, 2)); } catch {}
+      save();
     },
+    anim: () => anim,
+    setAnim(a) { if (!ANIMS.includes(a)) throw new Error('없는 애니메이션입니다: ' + a); anim = a; save(); },
+    replay() { replay++; },
+    // 오버레이에 보내는 값
+    view() { return { boardSkin: this.current(), boardFx: { anim, replay } }; },
     // 터널·LAN 으로 열어 줘도 되는 스킨 파일인지 (점수판 그림 · skin.json 만)
     isSkinFile: p => FILE_RE.test(p),
   };

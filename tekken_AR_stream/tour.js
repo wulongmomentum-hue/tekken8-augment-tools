@@ -6,7 +6,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { createEngine, defaultState } = require('./engine');
 const { createBans } = require('./bans');
-const { createArrow } = require('./arrow');
+const { createArrow, openPicks } = require('./arrow');
 const { createFate } = require('./fate');
 
 const rid = () => crypto.randomBytes(4).toString('hex');
@@ -18,15 +18,12 @@ function blank(keep = {}) {
   const eng = defaultState();
   return {
     v: 1, status: 'off', title: keep.title || '시청자 미니 토너먼트', maxPlayers: keep.maxPlayers || 8, includeStreamer: keep.includeStreamer !== undefined ? keep.includeStreamer : false,
-    pickMode: keep.pickMode || 'first', ctl: keep.ctl || { viewer: 'link', streamer: 'direct' }, voteSec: keep.voteSec || 30, initialChoices: keep.initialChoices || 3, bestOf: keep.bestOf || 3, loserPick: keep.loserPick !== undefined ? keep.loserPick : true,   // 판에서 진 쪽이 유지/새 카드 2장 중 고르기   // 대진마다 몇 판(3 = 3판 2선승)
+    pickMode: keep.pickMode || 'first', ctl: keep.ctl || { viewer: 'link', streamer: 'direct' }, voteSec: keep.voteSec || 30, initialChoices: keep.initialChoices || 3, bestOf: keep.bestOf || 3, finalBestOf: keep.finalBestOf !== undefined ? keep.finalBestOf : 5, thirdPlace: !!keep.thirdPlace, loserPick: keep.loserPick !== undefined ? keep.loserPick : true,   // 판에서 진 쪽이 유지/새 카드 2장 중 고르기   // 대진마다 몇 판(3 = 3판 2선승)
     entries: [], members: [], bracket: null, vote: null, lastVote: null, champion: null, decided: [], chatLog: [], eng, rev: 1, series: {},   // series[대진 id] = { p1, p2, games: [{ side, pts }] }
   };
 }
 
-// 방송에서 바뀌는 카드 설명 (운명의 화살: 플레이어가 면을 고름)
-const TOUR_CARD_OVERRIDES = { arrow: { memo: '방송 전용: 공개되면 카드 주인이 동전 면(앞/뒤)을 고르고 바로 던짐 (시청자는 링크 페이지, 스트리머는 조작 화면, 시간이 지나면 랜덤). 결과는 5초 뒤 대진 승패로 자동 반영. 스핑크스·금태양 등으로 먼저 사라지면 게임을 정상 진행' } };
-function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, getSettings }) {
-  const deck = { ...baseDeck, cards: baseDeck.cards.map(c => TOUR_CARD_OVERRIDES[c.id] ? { ...c, ...TOUR_CARD_OVERRIDES[c.id] } : c) };
+function createTour({ deck, chars, file, onChange, rng, streamerName, getSettings }) {
   const R = rng || { int: n => crypto.randomInt(n) };
   let T, E, saveT = null, softT = null;
   try { T = { ...blank(), ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { T = blank(); }
@@ -61,12 +58,14 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
     if (p.voteSec !== undefined) T.voteSec = Math.max(5, Math.min(180, Math.round(Number(p.voteSec) || 30)));
     if (p.loserPick !== undefined) T.loserPick = !!p.loserPick;
     if (p.bestOf !== undefined) { const b = Math.round(Number(p.bestOf)); if (![1, 3, 5].includes(b)) throw new Error('몇 판 승부는 1 · 3 · 5 중에서 골라 주세요.'); T.bestOf = b; }
+    if (p.finalBestOf !== undefined) { const b = Math.round(Number(p.finalBestOf)); if (![0, 1, 3, 5].includes(b)) throw new Error('결승 판 수는 1 · 3 · 5 중에서 골라 주세요.'); T.finalBestOf = b; }   // 0 = 다른 대진과 같음
+    if (p.thirdPlace !== undefined) T.thirdPlace = !!p.thirdPlace;
     if (p.initialChoices !== undefined) { T.initialChoices = Math.max(2, Math.min(5, Math.round(Number(p.initialChoices) || 3))); T.eng.settings.initialChoices = T.initialChoices; }
     changed();
   }
   function openSignup() {
     if (!['off', 'done'].includes(T.status)) throw new Error('이미 접수 중이거나 진행 중이에요.');
-    const keep = { title: T.title, maxPlayers: T.maxPlayers, includeStreamer: T.includeStreamer, pickMode: T.pickMode, ctl: T.ctl, voteSec: T.voteSec, initialChoices: T.initialChoices, bestOf: T.bestOf, loserPick: T.loserPick };
+    const keep = { title: T.title, maxPlayers: T.maxPlayers, includeStreamer: T.includeStreamer, pickMode: T.pickMode, ctl: T.ctl, voteSec: T.voteSec, initialChoices: T.initialChoices, bestOf: T.bestOf, finalBestOf: T.finalBestOf, thirdPlace: T.thirdPlace, loserPick: T.loserPick };
     const probs = T.eng.settings.probs;
     T = { ...blank(keep), status: 'signup', rev: T.rev + 1 };
     T.eng.settings.probs = (getSettings && getSettings().probs) || probs; T.eng.tournament = T.title; mkE();
@@ -120,8 +119,23 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
         if (s.w && r + 1 < B.total) { const nx = B.rounds[r + 1][Math.floor(i / 2)], key = i % 2 ? 'b' : 'a'; if (nx[key] !== s.w) { nx[key] = s.w; moved = true; } }
       }));
     }
+    fillThird();
   }
-  const slots = () => T.bracket ? T.bracket.rounds.flatMap((rd, r) => rd.map((s, i) => ({ s, r, i }))) : [];
+  // 3·4위전: 준결승 두 경기의 진 사람끼리, 결승 전에 (준결승이 부전승이면 열지 않음 · 파티 모드와 같은 규칙)
+  function fillThird() {
+    const B = T.bracket; if (!B || !T.thirdPlace || B.total < 2) return;
+    const semis = B.rounds[B.total - 2];
+    if (semis.some(s => s.bye || (s.w && (!s.a || !s.b)))) { if (B.third && !B.third.mid) delete B.third; return; }
+    B.third = B.third || { a: null, b: null, w: null, mid: null, bye: false };
+    semis.forEach((s, i) => { if (!B.third.mid) B.third[i % 2 ? 'b' : 'a'] = s.w ? (s.w === s.a ? s.b : s.a) : null; });
+  }
+  const slotName = r => (r === 'third' ? '3·4위전' : roundName(r, T.bracket.total));
+  const slots = () => {
+    if (!T.bracket) return [];
+    const B = T.bracket, all = B.rounds.flatMap((rd, r) => rd.map((s, i) => ({ s, r, i })));
+    if (B.third) all.splice(all.length - 1, 0, { s: B.third, r: 'third', i: 0 });
+    return all;
+  };
   const current = () => slots().find(x => x.s.a && x.s.b && !x.s.w) || null;
   const curMatch = () => { const c = current(); return c && c.s.mid ? E.S.matches[c.s.mid] : null; };
 
@@ -203,7 +217,7 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
     if (inCur) {
       const opp = mem(c.s.a === mm.id ? c.s.b : c.s.a), revealed = m && (m.status === 'revealed' || m.status === 'done');
       const mySide = m ? (m.p1 === mm.pid ? 'p1' : 'p2') : null, opSide = mySide === 'p1' ? 'p2' : 'p1';
-      match = { round: roundName(c.r, T.bracket.total), status: m ? m.status : 'preparing', opponent: opp.name, mine: revealed ? E.cardView(m.eff[mySide]) : E.cardView(p.card), theirs: revealed ? E.cardView(m.eff[opSide]) : null, notes: m ? m.notes.slice(-6) : [],
+      match = { round: slotName(c.r), status: m ? m.status : 'preparing', opponent: opp.name, mine: revealed ? E.cardView(m.eff[mySide]) : E.cardView(p.card), theirs: revealed ? E.cardView(m.eff[opSide]) : null, notes: m ? m.notes.slice(-6) : [],
         bans: m ? bans.view(m).map(b => ({ ...b, mine: b.side === mySide })) : [],
         asks: asksPersonal(m, mySide), ...fatePersonal(m, mySide),
         arrows: m ? arrow.view(m).map(a => ({ ...a, mine: a.side === mySide, winnerIsMe: a.winner ? a.winner === mySide : null })) : [],
@@ -212,7 +226,7 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
     }
     // 다음 상대가 정해지길 기다리는지
     let waiting = null;
-    if (!inCur && p.status === 'active' && T.status === 'playing') { const at = slots().filter(x => x.s.a === mm.id || x.s.b === mm.id).pop(); if (at) waiting = `${roundName(at.r, T.bracket.total)} 차례를 기다리는 중`; }
+    if (!inCur && p.status === 'active' && T.status === 'playing') { const at = slots().filter(x => x.s.a === mm.id || x.s.b === mm.id).pop(); if (at) waiting = `${slotName(at.r)} 차례를 기다리는 중`; }
     return { ...out, role: 'player', name: mm.name, status: p.status, card: E.cardView(p.card), waiting, match, champion: T.champion ? nameOf(T.champion) : null, isChampion: T.champion === mm.id,
       pick: v ? { key: v.key, kind: v.kind, endsAt: v.endsAt, total: v.endsAt - v.startedAt, options: v.options.map((o, i) => ({ n: i + 1, k: o.k, label: o.label, card: o.cardId ? E.cardView(o.cardId) : null })) } : null };
   }
@@ -220,34 +234,56 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
   function voteTimer() {
     if (T.vote && Date.now() >= T.vote.endsAt) { closeVote(); tick(); changed(); }
     const m = curMatch(); if (m && bans.pending(m).length) { const before = bans.pending(m); if (bans.timer(m, names(m))) { banNotice(m, before[0]); changed(); } }
-    if (m && arrow.pending(m).length) { const before = arrow.pending(m); if (arrow.timer(m, names(m))) { arrowNotice(m, before[0]); changed(); } }
+    if (m && arrow.pending(m).length) { const before = arrow.pending(m); if (arrow.timer(m, names(m))) { tossed(m); arrowNotice(m, before[0]); changed(); } }
     if (m && fate.pending(m).length) { const before = fate.pending(m); if (fate.timer(m, names(m))) { fateNotice(m, before[0].side); changed(); } }
     if (m && asksTick(m)) changed();
-    const d = m && arrow.due(m); if (d && !T.vote) applyArrow(m, d);
   }
   // ---------------- 운명의 화살 ----------------
   function arrowNotice(m, side) { const a = m.extras[`arrow_${side}`]; if (a && a.result) T.lastVote = { t: Date.now(), who: P(m[side]).name, kind: 'arrow', label: `🪙 ${a.call} 선택 → ${a.result} — ${P(m[a.winner]).name} 승리`, how: a.how || '' }; }
-  // 동전 결과를 승자로 반영 (게임을 하지 않으므로 고르는 중인 밴은 건너뜀)
-  function applyArrow(m, d) {
-    arrow.markApplied(m, d.side);
-    for (const s of bans.pending(m)) { m.extras[`ban_${s}`] = { n: m.extras[`ban_${s}`].n, chars: [], how: '운명의 화살로 게임을 하지 않음' }; }
-    fate.skip(m); E.skipAsks(m.id);
-    try { winner(d.winner, { whole: true }); } catch (e) { E.log(`운명의 화살 반영 실패: ${e.message} — 승자를 직접 넣어 주세요`); changed(); }
+  // 동전을 던진 뒤: 게임을 하지 않으므로 남은 입력은 건너뛰고, 연출이 보이게 VS 화면으로
+  function tossed(m) {
+    for (const s of bans.pending(m)) m.extras[`ban_${s}`] = { n: m.extras[`ban_${s}`].n, chars: [], how: '운명의 화살로 게임을 하지 않음' };
+    for (const s of ['p1', 'p2']) { const x = m.extras[`stand_${s}`]; if (x && x.pending) m.extras[`stand_${s}`] = { name: null, skipped: true }; }
+    fate.skip(m); E.skipAsks(m.id); T.ingame = null;
+  }
+  // '승리로 결과 보내기' 버튼: 동전으로 정해진 승자를 대진 승리로 확정
+  function arrowFinish() {
+    const m = arrowMatch(), w = arrow.winnerOf(m); if (!w) throw new Error('동전으로 정해진 승자가 없어요.');
+    tossed(m); winner(w, { whole: true });
+  }
+  // ---------------- 스탠드 술사: 카드 주인 대신 플레이할 사람 (주최자 포함) ----------------
+  function standCheck(m) {
+    if (['p1', 'p2'].some(s => m.eff[s] === 'arrow')) return;
+    for (const s of ['p1', 'p2']) if (m.eff[s] === 'stand-user' && !m.extras[`stand_${s}`]) { m.extras[`stand_${s}`] = { pending: true, t: Date.now() }; m.notes.push(`스탠드 술사: ${names(m)[s]} 대신 플레이할 사람을 정하는 중`); }
+  }
+  // 공개 후 입력 + 스탠드 술사 (같은 입력 칸을 씀)
+  function asksOf(m) {
+    if (!m || m.status !== 'revealed') return [];
+    const out = E.pendingAsks(m.id);
+    for (const s of ['p1', 'p2']) { const x = m.extras[`stand_${s}`]; if (x && x.pending) out.push({ id: `stand:${s}`, kind: 'stand', side: s, holder: s, who: names(m)[s], title: '스탠드 술사 — 대신 플레이할 사람 정하기', status: 'open',
+      options: ['주최자', ...T.members.filter(q => q.pid !== m.p1 && q.pid !== m.p2 && !(q.isStreamer)).map(q => q.name)].map(n => ({ k: n, label: n })) }); }
+    return out;
+  }
+  function putAsk(m, a, value, how) {
+    if (a.kind !== 'stand') return E.answerAsk(m.id, a.id, value, how);
+    const name = String(value || '').trim().slice(0, 20); if (!name) throw new Error('대신 플레이할 사람을 골라 주세요.');
+    m.extras[`stand_${a.side}`] = { name, t: Date.now() };
+    m.notes.push(`스탠드 술사: ${a.who} 대신 ${name} 플레이 (${how})`); E.log(`스탠드 술사 → ${a.who} 대신 ${name} (${how})`);
   }
 
   // ---------------- 공개 후 입력 (봉인술·대봉인술 기술명, 거울 캐릭터, 금태양, 스핑크스, 해제) ----------------
   function askNotice(m, who) { T.lastVote = { t: Date.now(), who: who || '', kind: 'ask', label: m.notes[m.notes.length - 1] || '입력 완료', how: '' }; }
   function answerAsk(id, value) {
-    const m = fateMatch(); const a = E.pendingAsks(m.id).find(x => x.id === id); if (!a) throw new Error('이미 정해졌거나 아직 차례가 아니에요.');
-    E.answerAsk(m.id, id, value, '스트리머가 입력'); askNotice(m, a.who); tick(); changed();
+    const m = fateMatch(); const a = asksOf(m).find(x => x.id === id); if (!a) throw new Error('이미 정해졌거나 아직 차례가 아니에요.');
+    putAsk(m, a, value, '스트리머가 입력'); askNotice(m, a.who); tick(); changed();
   }
   function linkAsk(hash, { id, value }) {
     const m = fateMatch(), mySide = (() => { const mm = T.members.find(x => x.hash === String(hash)); return mm ? (m.p1 === mm.pid ? 'p1' : m.p2 === mm.pid ? 'p2' : null) : null; })();
-    const a = E.pendingAsks(m.id).find(x => x.id === id);
+    const a = asksOf(m).find(x => x.id === id);
     if (!a || !mySide || a.side !== mySide) throw new Error('지금 내가 입력할 차례가 아니에요.');
-    E.answerAsk(m.id, id, value, '본인 입력'); askNotice(m, a.who); tick(); changed();
+    putAsk(m, a, value, '본인 입력'); askNotice(m, a.who); tick(); changed();
   }
-  const asksPersonal = (m, mySide) => (m && (m.status === 'revealed') ? E.pendingAsks(m.id).filter(a => a.side === mySide) : []);
+  const asksPersonal = (m, mySide) => asksOf(m).filter(a => a.side === mySide);
   function asksTick(m) { if (!m || m.status !== 'revealed') return false; const n = m.notes.length; E.asksOpen(m.id); return m.notes.length !== n; }
   // ---------------- 운명 지정 ----------------
   function fateNotice(m, side) { const f = m.extras[`fate_${side}`]; if (f && f.stage === 'done' && f.chosen) T.lastVote = { t: Date.now(), who: P(m[f.target]).name, kind: 'fate', label: `🎯 이번 대진 ${f.chosen.ko} 고정 (운명 지정)`, how: f.how || '' }; }
@@ -271,13 +307,13 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
       fatePick: fp && fp.stage === 'pick' ? { candidates: fp.candidates, endsAt: fp.endsAt, total: fp.endsAt - fp.startedAt } : null };
   }
   const arrowMatch = () => { const m = curMatch(); if (!m || m.status !== 'revealed') throw new Error('공개된 경기가 없어요.'); return m; };
-  function arrowPick(side, call) { const m = arrowMatch(); arrow.choose(m, side, call, names(m), '스트리머가 정함'); arrowNotice(m, side); changed(); }
-  function arrowRandom(side) { const m = arrowMatch(); arrow.random(m, side, names(m), '랜덤'); arrowNotice(m, side); changed(); }
+  function arrowPick(side, call) { const m = arrowMatch(); arrow.choose(m, side, call, names(m), '스트리머가 정함'); tossed(m); arrowNotice(m, side); changed(); }
+  function arrowRandom(side) { const m = arrowMatch(); arrow.random(m, side, names(m), '랜덤'); tossed(m); arrowNotice(m, side); changed(); }
   function linkArrow(hash, call) {
     const m = arrowMatch(), mm = T.members.find(x => x.hash === String(hash)); if (!mm) throw new Error('참가자가 아니에요.');
     const side = m.p1 === mm.pid ? 'p1' : m.p2 === mm.pid ? 'p2' : null;
     if (!side || !arrow.pending(m).includes(side)) throw new Error('지금 동전을 고를 차례가 아니에요.');
-    arrow.choose(m, side, call, names(m), '본인 선택'); arrowNotice(m, side); changed();
+    arrow.choose(m, side, call, names(m), '본인 선택'); tossed(m); arrowNotice(m, side); changed();
   }
   // ---------------- 캐릭터 밴 ----------------
   function banNotice(m, side) { const b = m.extras[`ban_${side}`]; if (b && b.chars) T.lastVote = { t: Date.now(), who: P(m[side]).name, kind: 'ban', label: `캐릭터 밴: ${b.chars.map(c => c.ko).join(', ')}`, how: b.how || '' }; }
@@ -326,8 +362,10 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
       return;
     }
     const A = mem(c.s.a), B = mem(c.s.b);
+    const hold = c.r === 'third' && T.members.some(x => { const p = P(x.pid); return p.pending && p.pending.type === 'afterWin'; });   // 준결승 승자의 약탈이 끝난 뒤에 카드를 확인
+    if (c.r === 'third') for (const m of [A, B]) { const p = P(m.pid); if (p.status !== 'active') { p.status = 'active'; E.log(`${m.name}: 3·4위전 출전`); } }
     // 카드가 없는 사람에게 후보 제시 (승리 후 선택이 남은 사람은 그게 먼저)
-    for (const m of [A, B]) { const p = P(m.pid); if (!p.card && !p.pending) offer(m.pid); }
+    if (!hold) for (const m of [A, B]) { const p = P(m.pid); if (!p.card && !p.pending) offer(m.pid); }
     for (let g = 0; g < 20; g++) {
       const ds = decisions(); let prog = false;
       for (const d of ds) if (ctlFor(d.member) === 'random') { resolve(d, pickRandom(d.options).k, '랜덤'); prog = true; break; }
@@ -337,17 +375,17 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
       break;
     }
     const pa = P(A.pid), pb = P(B.pid);
-    if (!c.s.mid && !pa.pending && !pb.pending) { const m = E.createMatch({ round: roundName(c.r, T.bracket.total), p1: A.name, p2: B.name }); c.s.mid = m.id; E.S.featured = m.id; }
+    if (!hold && !c.s.mid && !pa.pending && !pb.pending) { const m = E.createMatch({ round: slotName(c.r), p1: A.name, p2: B.name }); c.s.mid = m.id; E.S.featured = m.id; }
     const m = curMatch();
     if (m && m.status === 'waiting' && E.canReveal(m)) E.reveal(m.id);
     if (m && m.status === 'preparing' && depth < 3) return tick(depth + 1);
-    if (m && m.status === 'revealed') { bans.check(m, names(m)); arrow.check(m, names(m)); fate.check(m, names(m)); }
+    if (m && m.status === 'revealed') { openPicks(m, names(m), { bans, fate, arrow }); standCheck(m); }
     for (const a of E.S.announce) a.sent = true;
   }
   // 3판 2선승: 판마다 점수를 쌓고, 먼저 필요한 승수에 닿으면 대진 승리. 도박사는 이긴 판을 2승으로 침
-  const need = () => Math.ceil((T.bestOf || 3) / 2);
+  const bestOf = m => ((T.finalBestOf && m && m.round === '결승') ? T.finalBestOf : T.bestOf || 3), need = m => Math.ceil(bestOf(m) / 2);   // 결승만 다르게 할 수 있음
   const seriesOf = m => { T.series = T.series || {}; return T.series[m.id] || (T.series[m.id] = { p1: 0, p2: 0, games: [] }); };
-  function seriesView(m) { if (!m || (T.bestOf || 3) === 1) return null; const s = (T.series || {})[m.id] || { p1: 0, p2: 0, games: [] }; return { p1: s.p1, p2: s.p2, game: s.games.length + 1, need: need(), bestOf: T.bestOf || 3 }; }
+  function seriesView(m) { if (!m || bestOf(m) === 1) return null; const s = (T.series || {})[m.id] || { p1: 0, p2: 0, games: [] }; return { p1: s.p1, p2: s.p2, game: s.games.length + 1, need: need(m), bestOf: bestOf(m) }; }
   function winner(side, opt = {}) {
     if (T.status !== 'playing') throw new Error('진행 중이 아니에요.');
     const c = current(), m = curMatch();
@@ -358,18 +396,18 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
     if (bans.pending(m).length) throw new Error('캐릭터 밴을 먼저 정해 주세요 (안 되면 랜덤).');
     if (fate.pending(m).length) throw new Error('운명 지정을 먼저 마쳐 주세요 (안 되면 랜덤).');
     if (!['p1', 'p2'].includes(side)) throw new Error('승자를 고르세요.');
-    if (!opt.whole && need() > 1) {
+    if (!opt.whole && need(m) > 1) {
       const s = seriesOf(m), pts = m.eff[side] === 'gambler' ? 2 : 1;
-      if (E.pendingAsks(m.id).length) throw new Error('공개 후 입력이 남아 있어요. 먼저 마쳐 주세요.');
+      if (asksOf(m).length) throw new Error('공개 후 입력이 남아 있어요. 먼저 마쳐 주세요.');
       s[side] += pts; s.games.push({ side, pts });
       E.log(`${s.games.length}판: ${P(m[side]).name} 승리${pts > 1 ? ' (🎲 도박사 2승)' : ''} — ${P(m.p1).name} ${s.p1} : ${s.p2} ${P(m.p2).name}`);
-      if (s[side] < need()) { T.ingame = null; E.rerollRandomChar(m.id, `${s.games.length + 1}판째`); }   // 운명의 장난은 판마다 새 캐릭터   // 판이 끝나면 VS 화면으로 (다음 판은 게임 시작을 다시)
-      if (s[side] < need() && T.loserPick !== false) { const ls = side === 'p1' ? 'p2' : 'p1'; try { E.offerLoserPick(m.id, ls); } catch (e) { E.log(`패배 후 선택을 열지 못함: ${e.message}`); } }
-      if (s[side] < need()) { T.lastVote = { t: Date.now(), who: P(m[side]).name, kind: 'game', label: `${s.games.length}판 ${P(m[side]).name} 승리 — ${s.p1} : ${s.p2}`, how: '' }; tick(); changed(); return; }
+      if (s[side] < need(m)) { T.ingame = null; E.rerollRandomChar(m.id, `${s.games.length + 1}판째`); }   // 운명의 장난은 판마다 새 캐릭터   // 판이 끝나면 VS 화면으로 (다음 판은 게임 시작을 다시)
+      if (s[side] < need(m) && T.loserPick !== false) { const ls = side === 'p1' ? 'p2' : 'p1'; try { E.offerLoserPick(m.id, ls); } catch (e) { E.log(`패배 후 선택을 열지 못함: ${e.message}`); } }
+      if (s[side] < need(m)) { T.lastVote = { t: Date.now(), who: P(m[side]).name, kind: 'game', label: `${s.games.length}판 ${P(m[side]).name} 승리 — ${s.p1} : ${s.p2}`, how: '' }; tick(); changed(); return; }
     }
     E.setWinner(m.id, side, { eliminate: true });
     c.s.w = side === 'p1' ? c.s.a : c.s.b;
-    if (c.r === T.bracket.total - 1) P(mem(c.s.w).pid).pending = null;   // 결승 승자는 선택 없이 우승
+    if (c.r === T.bracket.total - 1 || c.r === 'third') P(mem(c.s.w).pid).pending = null;   // 결승 승자는 선택 없이 우승
     advance(); tick(); changed();
   }
   function undoGame() {   // 잘못 누른 판 결과 되돌리기 (대진이 끝나기 전까지만)
@@ -377,7 +415,7 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
     const s = seriesOf(m), g = s.games.pop(); if (!g) throw new Error('되돌릴 판이 없어요.');
     s[g.side] -= g.pts; E.log(`판 결과 되돌림 — ${P(m.p1).name} ${s.p1} : ${s.p2} ${P(m.p2).name}`); changed();
   }
-  function gm(action, side, arg) { const m = curMatch(); if (!m || m.status !== 'revealed') throw new Error('공개된 경기가 없어요.'); E.gmAction(m.id, action, side || null, arg); changed(); }
+  function gm(action, side, arg) { const m = curMatch(); if (!m || m.status !== 'revealed') throw new Error('공개된 경기가 없어요.'); E.gmAction(m.id, action, side || null, arg); if (action === 'coin' && arrow.winnerOf(m)) { for (const x of arrow.pending(m)) delete m.extras[`arrow_${x}`]; tossed(m); } tick(); changed(); }
 
   // ---------------- 보기 ----------------
   function voteView(v, counts) {
@@ -390,11 +428,14 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
   function bracketView() {
     if (!T.bracket) return null;
     const cur = current();
-    return T.bracket.rounds.map((rd, r) => ({ name: roundName(r, T.bracket.total), slots: rd.map(s => ({ a: s.a ? nameOf(s.a) : null, b: s.b ? nameOf(s.b) : null, w: s.w ? nameOf(s.w) : null, bye: s.bye, now: !!(cur && cur.s === s) })) }));
+    const sv = s => ({ a: s.a ? nameOf(s.a) : null, b: s.b ? nameOf(s.b) : null, w: s.w ? nameOf(s.w) : null, bye: s.bye, now: !!(cur && cur.s === s) });
+    const out = T.bracket.rounds.map((rd, r) => ({ name: roundName(r, T.bracket.total), slots: rd.map(sv) }));
+    if (T.bracket.third) out.splice(out.length - 1, 0, { name: '3·4위전', third: true, slots: [sv(T.bracket.third)] });
+    return out;
   }
   function waitDirect() {
     const out = decisions().filter(d => ctlFor(d.member) === 'direct').map(d => ({ who: d.member.name, kind: d.kind, side: d.member.isStreamer ? 'streamer' : 'viewer' }));
-    const m = curMatch(); if (m && m.status === 'revealed') for (const a of E.pendingAsks(m.id)) out.unshift({ who: a.who, kind: 'ask', label: a.title, side: 'viewer' });
+    const m = curMatch(); if (m && m.status === 'revealed') for (const a of asksOf(m)) out.unshift({ who: a.who, kind: 'ask', label: a.title, side: 'viewer' });
     if (m) { for (const s of bans.pending(m)) out.unshift({ who: P(m[s]).name, kind: 'ban', side: 'viewer' }); for (const s of arrow.pending(m)) out.unshift({ who: P(m[s]).name, kind: 'arrow', side: 'viewer' }); for (const f of fate.pending(m)) out.unshift({ who: P(m[f.stage === 'submit' ? (f.side === 'p1' ? 'p2' : 'p1') : f.side]).name, kind: f.stage === 'submit' ? 'fateSubmit' : 'fatePick', side: 'viewer' }); }
     return out;
   }
@@ -406,11 +447,11 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
     const seeCard = mm => !secret || mm.isStreamer || P(mm.pid).status === 'eliminated' || revealedNow.has(mm.pid);
     const viewerNames = secret ? T.members.filter(x => !x.isStreamer).map(x => x.name) : [];
     return {
-      rev: T.rev, status: T.status, title: T.title, maxPlayers: T.maxPlayers, includeStreamer: T.includeStreamer, pickMode: T.pickMode, ctl: T.ctl, voteSec: T.voteSec, initialChoices: T.initialChoices, bestOf: T.bestOf || 3, loserPick: T.loserPick !== false, series: seriesView(m),
+      rev: T.rev, status: T.status, title: T.title, maxPlayers: T.maxPlayers, includeStreamer: T.includeStreamer, pickMode: T.pickMode, ctl: T.ctl, voteSec: T.voteSec, initialChoices: T.initialChoices, bestOf: T.bestOf || 3, finalBestOf: T.finalBestOf || 0, thirdPlace: !!T.thirdPlace, loserPick: T.loserPick !== false, series: seriesView(m),
       entries: T.entries.map(e => ({ hash: e.hash, name: e.name, by: e.by })),
       members: T.members.map(mm => { const p = P(mm.pid); return { id: mm.id, name: mm.name, isStreamer: mm.isStreamer, status: p.status, card: seeCard(mm) ? E.cardView(p.card) : null, hidden: !seeCard(mm) && !!p.card, pending: p.pending ? p.pending.type : null }; }),
-      bracket: bracketView(), round: c ? roundName(c.r, T.bracket.total) : null,
-      match: m ? { ...E.matchView(m), bans: bans.view(m), arrows: arrow.view(m), fates: fate.view(m), askList: m.status === 'revealed' ? E.pendingAsks(m.id) : [] } : null, ingame: ingameNow(), sideSwap: !!T.sideSwap, playBlocker: playBlocker(), now: c ? { a: nameOf(c.s.a), b: nameOf(c.s.b) } : null, chars: bans.list(),
+      bracket: bracketView(), round: c ? slotName(c.r) : null,
+      match: m ? { ...E.matchView(m), bans: bans.view(m), arrows: arrow.view(m), coinWinner: arrow.winnerOf(m), fates: fate.view(m), askList: asksOf(m) } : null, ingame: ingameNow(), sideSwap: !!T.sideSwap, playBlocker: playBlocker(), now: c ? { a: nameOf(c.s.a), b: nameOf(c.s.b) } : null, chars: bans.list(),
       decisions: decisions().map(d => { const c = ctlFor(d.member); return { key: d.key, who: d.member.name, isStreamer: d.member.isStreamer, kind: d.kind, ctl: c, hidden: c === 'link', options: c === 'link' ? d.options.map(() => ({ k: null, label: '?', card: null })) : d.options }; }),
       vote: voteView(T.vote, true), lastVote: T.lastVote, decided: T.decided.slice(0, 8), champion: T.champion ? { name: nameOf(T.champion), card: E.cardView(P(mem(T.champion).pid).card) } : null,
       log: E.S.log.slice(-30).reverse().filter(l => !secret || !(/(선택|약탈|새로 뽑기|유지|입양|후보|→)/.test(l.text) && viewerNames.some(n => l.text.includes(n)))).map(l => ({ t: l.t, text: l.text })),
@@ -419,7 +460,7 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
   function overlayView(showCounts) {
     const m = curMatch(), c = current();
     return { status: T.status, title: T.title, maxPlayers: T.maxPlayers, entries: T.entries.map(e => e.name), entryCount: T.entries.length, includeStreamer: T.includeStreamer,
-      bracket: bracketView(), round: c ? roundName(c.r, T.bracket.total) : null, now: c ? { a: nameOf(c.s.a), b: nameOf(c.s.b) } : null,
+      bracket: bracketView(), round: c ? slotName(c.r) : null, now: c ? { a: nameOf(c.s.a), b: nameOf(c.s.b) } : null,
       matchStatus: m ? m.status : null, series: seriesView(m), vote: voteView(T.vote, showCounts), lastVote: T.lastVote, waitDirect: waitDirect(), ingame: ingameNow(), champion: T.champion ? nameOf(T.champion) : null, ctl: CTL_KO[T.ctl.viewer], linkMode: T.ctl.viewer === 'link' };
   }
   function playBlocker() {
@@ -428,9 +469,10 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
     if (T.vote) return '진행 중인 투표를 먼저 마감하세요.';
     { const lp = [m.p1, m.p2].map(P).find(p => p.pending && p.pending.type === 'loserPick'); if (lp) return `${lp.name}의 패배 후 선택이 남았어요.`; }
     if (arrow.pending(m).length) return '운명의 화살 동전 면이 남았어요.';
+    if (arrow.winnerOf(m)) return '동전으로 승패가 정해졌어요. 결과 보내기를 눌러 주세요.';
     if (bans.pending(m).length) return '캐릭터 밴이 남았어요.';
     if (fate.pending(m).length) return '운명 지정이 남았어요.';
-    const a = E.pendingAsks(m.id)[0]; if (a) return `${a.who}: ${a.title}이(가) 남았어요.`;
+    const a = asksOf(m)[0]; if (a) return `${a.who}: ${a.title}이(가) 남았어요.`;
     return null;
   }
   function gameStart(on) { if (on) { const b = playBlocker(); if (b) throw new Error(b); T.ingame = curMatch().id; E.log('게임 시작 — 방송 화면을 게임 중 띠로 바꿈'); } else T.ingame = null; changed(); }
@@ -441,10 +483,10 @@ function createTour({ deck: baseDeck, chars, file, onChange, rng, streamerName, 
     if (!m && T.status === 'done') { const fin = T.bracket.rounds[T.bracket.total - 1][0]; m = E.S.matches[fin.mid] || null; }
     const show = m && !T.vote && T.status !== 'off';
     return { rev: T.rev, tournament: T.title, overlay, match: show ? E.matchView(m) : null, series: show ? seriesView(m) : null, ingame: ingameNow(), sideSwap: !!T.sideSwap,
-      champion: T.status === 'done' && T.champion ? (() => { const fin = T.bracket.rounds[T.bracket.total - 1][0], ru = fin.a === T.champion ? fin.b : fin.a; return { name: nameOf(T.champion), card: E.cardView(P(mem(T.champion).pid).card), runnerUp: ru ? nameOf(ru) : null, title: T.title, at: T.doneAt || 0 }; })() : null,   // 우승 화면 (결승 결과를 4초 보여 준 뒤)
+      champion: T.status === 'done' && T.champion ? (() => { const fin = T.bracket.rounds[T.bracket.total - 1][0], ru = fin.a === T.champion ? fin.b : fin.a; return { name: nameOf(T.champion), card: E.cardView(P(mem(T.champion).pid).card), runnerUp: ru ? nameOf(ru) : null, third: T.bracket.third && T.bracket.third.w ? nameOf(T.bracket.third.w) : null, title: T.title, at: T.doneAt || 0, used: E.usedCards(mem(T.champion).pid, P(mem(T.champion).pid).card) }; })() : null,   // 우승 화면 (결승 결과를 4초 보여 준 뒤)
       board: show ? (() => { const sv = seriesView(m); return { title: T.title, p1: sv ? sv.p1 : 0, p2: sv ? sv.p2 : 0, sub: sv ? `${sv.bestOf}판 ${sv.need}선승` : '' }; })() : null };   // 게임 중 점수판: 이번 대진 판 점수
   }
-  return { undoGame, gameStart, sideSwap, answerAsk, linkAsk, linkFate, fateSubmit, fatePick, fateRandom, linkPick, linkBan, linkArrow, arrowPick, arrowRandom, banSet, banRandom, banRemove, personal, setup, openSignup, join, leave, addEntry, removeEntry, cancel, start, choose, voteClose, voteExtend, voteTimer, forceAll, chat, winner, gm, view, overlayView, vsView, raw: () => T, engine: () => E };
+  return { undoGame, gameStart, sideSwap, answerAsk, linkAsk, linkFate, fateSubmit, fatePick, fateRandom, linkPick, linkBan, linkArrow, arrowPick, arrowRandom, arrowFinish, banSet, banRandom, banRemove, personal, setup, openSignup, join, leave, addEntry, removeEntry, cancel, start, choose, voteClose, voteExtend, voteTimer, forceAll, chat, winner, gm, view, overlayView, vsView, raw: () => T, engine: () => E };
 }
 
 module.exports = { createTour, roundName };

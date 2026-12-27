@@ -56,7 +56,7 @@ function render(v) {
       const opn = m[s === 'p1' ? 'p2' : 'p1'].name, b = ex['ban_' + s], f = ex['fate_' + s], d = ex['stand_' + s];
       if (b && b.chars && b.chars.length) extras.push(`🚫 ${esc(opn)} 사용 금지: <b>${b.chars.map(c => esc(c.ko)).join(' · ')}</b>`);
       if (f && f.chosen) extras.push(`🎯 ${esc(opn)} 캐릭터 고정: <b>${esc(f.chosen.ko)}</b>`);
-      if (d) extras.push(`🧍 ${esc(m[s].name)} 대신 <b>${esc(d.name)}</b> 플레이`);
+      if (d && d.name) extras.push(`🧍 ${esc(m[s].name)} 대신 <b>${esc(d.name)}</b> 플레이`);
     }
     if (ex.mirrorChar) extras.push(`🪞 미러전 캐릭터: <b>${esc(ex.mirrorChar.name)}</b>`);
     if (ex.coin) extras.push(`🪙 동전: <b>${esc(ex.coin.result)}</b>`);

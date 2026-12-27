@@ -64,7 +64,7 @@ if (+Q.get('votey')) document.body.style.setProperty('--votey', +Q.get('votey') 
 if (+Q.get('votew')) document.body.style.setProperty('--votew', +Q.get('votew') + 'px');
 if (Q.get('vs') !== '0') $('#vs').src = '/overlay-vs.html' + (Q.get('sound') === '0' ? '?sound=0' : '');
 else $('#vs').remove();
-const KIND = { initialPick: '증강', afterWin: '승리 후 선택', loser: '패배 후 선택', adopt: '너 입양', stand: '스탠드 술사 — 대신 플레이할 시청자', ban: '🚫 캐릭터 밴', arrow: '🪙 운명의 화살 동전 면', fateSubmit: '🎯 운명 지정 후보 3개', fatePick: '🎯 운명 지정 캐릭터', ask: '공개 후 선택', coin: '🪙 운명의 화살 동전 면', mirror: '거울 캐릭터', seal: '봉인술 기술명', sphinxQ: '스핑크스 문제' };
+const KIND = { initialPick: '증강', afterWin: '승리 후 선택', loser: '패배 후 선택', adopt: '너 입양', stand: '스탠드 술사 — 대신 플레이할 사람', ban: '🚫 캐릭터 밴', arrow: '🪙 운명의 화살 동전 면', fateSubmit: '🎯 운명 지정 후보 3개', fatePick: '🎯 운명 지정 캐릭터', ask: '공개 후 선택', coin: '🪙 운명의 화살 동전 면', mirror: '거울 캐릭터', seal: '봉인술 기술명', sphinxQ: '스핑크스 문제' };
 let V = null, lastVoteId = null, lastResultT = 0, toastT = null;
 function toast(html, ms = 4500) { const t = $('#toastbar'); t.innerHTML = html; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
 function optHTML(o, max, counts) {

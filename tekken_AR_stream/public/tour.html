@@ -47,6 +47,8 @@ function setupPanel() {
       <label>카드 후보 수<input type="number" id="tChoices" min="2" max="5" value="${V.initialChoices}" ${dis}></label>
       <label title="판에서 진 쪽이 지금 카드 유지 / 새 카드 2장 중 하나를 고름"><input type="checkbox" id="tLoser" ${V.loserPick ? 'checked' : ''} ${dis}> 진 쪽 카드 바꾸기</label>
       <label>대진마다<select id="tBestOf" ${dis}>${[[1, '단판'], [3, '3판 2선승'], [5, '5판 3선승']].map(([n, t]) => `<option value="${n}" ${V.bestOf === n ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label>결승<select id="tFinal" ${dis}>${[[0, '같음'], [1, '단판'], [3, '3판 2선승'], [5, '5판 3선승']].map(([n, t]) => `<option value="${n}" ${V.finalBestOf === n ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="chk" title="준결승에서 진 두 사람이 결승 전에 3·4위를 가려요"><input type="checkbox" id="tThird" ${V.thirdPlace ? 'checked' : ''} ${dis}> 3·4위전</label>
       <label class="chk"><input type="checkbox" id="tStreamer" ${V.includeStreamer ? 'checked' : ''} ${dis}> 스트리머(${esc(V.streamer)})도 참가</label>
     </div>
     ${off || sign ? `<div class="row" style="margin-top:10px"><button class="small" data-act="saveT">설정 저장</button><span class="sub">링크 선택 시간(${V.linkSec}초) · 숫자만 쳐도 투표 여부는 1:1 화면의 설정을 같이 써요.</span></div>` : ''}
@@ -115,7 +117,7 @@ function render(j) {
     <div class="grid">${setupPanel()}${playPanel()}${bracketPanel()}${membersPanel()}${chatPanel()}${linkPanelHTML(j.tunnel, j.authed)}${logPanel()}</div>`;
   const cb = $('#chatBox'); if (cb && keep) cb.scrollTop = cb.scrollHeight;
 }
-setInterval(() => { if (V && V.match && V.match.arrows && V.match.arrows.some(a => a.pending || !a.applied)) onData(V); }, 1000);
+setInterval(() => { if (V && V.match && V.match.arrows && V.match.arrows.some(a => a.pending)) onData(V); }, 1000);
 setInterval(() => { const el = $('#vleft'); if (el && V && V.vote) el.textContent = Math.max(0, Math.ceil((V.vote.endsAt - Date.now()) / 1000)) + '초'; }, 250);
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
@@ -150,7 +152,7 @@ document.addEventListener('click', e => {
 });
 async function saveT() {
   if (!$('#tTitle') || $('#tTitle').disabled) return;
-  await act('tourSetup', { title: $('#tTitle').value, maxPlayers: $('#tMax').value, pickMode: $('#tPick').value, includeStreamer: $('#tStreamer').checked, voteSec: $('#tSec').value, initialChoices: $('#tChoices').value, bestOf: $('#tBestOf').value, loserPick: $('#tLoser').checked, ctl: { viewer: $('#tCtlV').value, streamer: $('#tCtlS').value } });
+  await act('tourSetup', { title: $('#tTitle').value, maxPlayers: $('#tMax').value, pickMode: $('#tPick').value, includeStreamer: $('#tStreamer').checked, voteSec: $('#tSec').value, initialChoices: $('#tChoices').value, bestOf: $('#tBestOf').value, finalBestOf: $('#tFinal').value, thirdPlace: $('#tThird').checked, loserPick: $('#tLoser').checked, ctl: { viewer: $('#tCtlV').value, streamer: $('#tCtlS').value } });
   document.querySelectorAll('[data-dirty]').forEach(i => delete i.dataset.dirty);
 }
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'fkMsg') { e.preventDefault(); $('[data-act=fake]').click(); } if (e.key === 'Enter' && e.target.id === 'tAdd') $('[data-act=addEntry]').click(); });

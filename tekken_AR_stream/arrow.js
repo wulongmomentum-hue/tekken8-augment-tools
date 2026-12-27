@@ -1,7 +1,6 @@
-// 운명의 화살 — 공개되면 카드 주인이 동전 면(앞/뒤)을 고르고, 바로 던져서 그 결과로 대진 승패를 반영
+// 운명의 화살 — 공개되면 카드 주인이 동전 면(앞/뒤)을 고르고, 바로 던짐. 승패는 조작 화면의 '승리로 결과 보내기' 버튼으로 확정
 // 1:1 시청자 참여(stream.js)와 미니 토너먼트(tour.js)가 함께 씁니다. (docs/adr/0006)
-// 고르는 사람: 스트리머는 조작 화면, 시청자는 링크 페이지. 시간이 지나면 랜덤 면. 결과는 몇 초 뒤 승자로 자동 반영(방송에서 결과를 볼 시간).
-const APPLY_DELAY = 5000;
+// 고르는 사람: 스트리머는 조작 화면, 시청자는 링크 페이지. 시간이 지나면 랜덤 면. 대회 · 파티 · 방송이 같은 파일을 씁니다.
 const other = s => (s === 'p1' ? 'p2' : 'p1');
 
 function createArrow({ deck, rng, log, pickSec, gmCoin }) {
@@ -28,7 +27,7 @@ function createArrow({ deck, rng, log, pickSec, gmCoin }) {
     if (!['앞', '뒤'].includes(call)) throw new Error('앞 또는 뒤를 골라 주세요.');
     gmCoin(m, side, call);   // 엔진의 동전 도구 (extras.coin, 메모)
     const c = m.extras.coin;
-    m.extras[`arrow_${side}`] = { call, result: c.result, winner: c.winner, how: how || '', applyAt: Date.now() + APPLY_DELAY };
+    m.extras[`arrow_${side}`] = { call, result: c.result, winner: c.winner, how: how || '' };
     for (const s of pending(m)) delete m.extras[`arrow_${s}`];   // 양쪽 다 화살이면 먼저 던진 쪽으로 끝
     log && log(`운명의 화살: ${names[side]} ${call} 선택 → ${c.result} — ${names[c.winner]} 대진 승리${how ? ` (${how})` : ''}`);
     return c.winner;
@@ -41,15 +40,21 @@ function createArrow({ deck, rng, log, pickSec, gmCoin }) {
       random(m, s, names, '시간 초과 → 랜덤'); ch = true; }
     return ch;
   }
-  // 반영할 때가 된 결과 (승자 쪽 p1/p2), 없으면 null
-  function due(m) {
-    if (!m || m.status !== 'revealed') return null;
-    for (const s of ['p1', 'p2']) { const a = m.extras[`arrow_${s}`]; if (a && a.winner && !a.applied && Date.now() >= a.applyAt) return { side: s, winner: a.winner }; }
-    return null;
-  }
-  function markApplied(m, side) { const a = m.extras[`arrow_${side}`]; if (a) a.applied = true; }
-  const view = m => (m && m.extras ? ['p1', 'p2'].map(s => { const a = m.extras[`arrow_${s}`]; return a ? { side: s, pending: !!a.pending, endsAt: a.endsAt || null, call: a.call || null, result: a.result || null, winner: a.winner || null, applyAt: a.applyAt || null, applied: !!a.applied } : null; }).filter(Boolean) : []);
-  return { check, pending, choose, random, timer, due, markApplied, view, other };
+  // 동전으로 정해진 승자 쪽 p1/p2 (없으면 null). 운영자 도구로 던진 동전도 포함
+  const winnerOf = m => (m && m.status === 'revealed' && m.extras && m.extras.coin && m.extras.coin.winner) || null;
+  const view = m => (m && m.extras ? ['p1', 'p2'].map(s => { const a = m.extras[`arrow_${s}`]; return a ? { side: s, pending: !!a.pending, endsAt: a.endsAt || null, call: a.call || null, result: a.result || null, winner: a.winner || null } : null; }).filter(Boolean) : []);
+  return { check, pending, choose, random, timer, winnerOf, view, other };
 }
 
-module.exports = { createArrow };
+// 공개 후 입력을 여는 순서 (세 프로그램 공통): 카드를 없앨 수 있는 금태양 · 스핑크스 → 운명의 화살 → 캐릭터 밴 · 운명 지정
+// 운명의 화살이면 게임을 하지 않으므로 캐릭터는 고르지 않음. 바뀌었으면 true
+function openPicks(m, names, { bans, fate, arrow }) {
+  if (!m || m.status !== 'revealed' || !m.eff || !m.extras) return false;
+  if ((m.asks || []).some(a => a.status === 'open' && /^(goldSun|sphinx)/.test(a.kind))) return false;
+  const a = arrow.check(m, names);
+  if (['p1', 'p2'].some(s => m.eff[s] === 'arrow')) return a;
+  const b = bans.check(m, names), f = fate.check(m, names);
+  return a || b || f;
+}
+
+module.exports = { createArrow, openPicks };

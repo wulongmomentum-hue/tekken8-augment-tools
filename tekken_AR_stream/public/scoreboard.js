@@ -3,6 +3,8 @@
 //   기본 디자인: 그림 없이 그리는 "사선 패널" (스킨 id: default)
 //   내 PNG 스킨: public/skins/<폴더>/ — 넣는 법과 권장 크기는 public/skins/README.md
 // 주소 옵션: ?skin=폴더이름 (이 화면만 다른 스킨, 기본 디자인은 ?skin=default)  ?rounds=0 (내 스킨의 라운드 마스크 끄기)
+//            ?anim=slide | drop | 0 (등장 애니메이션: 양옆에서 / 위에서 / 없음)
+// 등장 애니메이션은 게임 중 화면으로 바뀔 때, OBS에서 이 소스가 화면에 나타날 때(장면 전환 · 눈 아이콘), 스킨을 바꿀 때, 조작 화면 [▶ 미리보기]를 누를 때 재생
 (function () {
   const Q = new URLSearchParams(location.search);
   if (!document.querySelector('link[data-sbfont]')) {
@@ -33,7 +35,20 @@
   .sbx .png .tn{top:0;width:450px;height:48px;font-weight:900;font-size:34px}
   .sbx .png .sn{top:0;width:170px;height:70px;font-weight:900;font-size:44px;color:var(--score,var(--text,#fff))}
   .sbx .png .ttl{left:760px;top:-4px;width:400px;height:44px;font-weight:900;font-size:21px;color:var(--title,var(--text,#fff))}
-  .sbx .png.mask{-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}`;
+  .sbx .png.mask{-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
+  /* ===== 등장 애니메이션 (밴픽 프로그램 ADR-0009 와 같은 값) — play-slide / play-drop 이 붙을 때 한 번 재생 ===== */
+  @keyframes sbL{from{transform:translateX(-560px);opacity:0}to{transform:none;opacity:1}}
+  @keyframes sbR{from{transform:translateX(560px);opacity:0}to{transform:none;opacity:1}}
+  @keyframes sbS{from{transform:scale(.4);opacity:0}70%{transform:scale(1.12);opacity:1}to{transform:none;opacity:1}}
+  @keyframes sbT{from{transform:translateY(-40px);opacity:0}to{transform:none;opacity:1}}
+  @keyframes sbTc{from{transform:translateX(-50%) translateY(-40px);opacity:0}to{transform:translateX(-50%);opacity:1}}
+  @keyframes sbDrop{from{transform:translateY(-90px);opacity:0}to{transform:none;opacity:1}}
+  .sbx.play-slide .gL{animation:sbL .7s cubic-bezier(.2,.8,.2,1) both}
+  .sbx.play-slide .gR{animation:sbR .7s cubic-bezier(.2,.8,.2,1) both}
+  .sbx.play-slide .gS{animation:sbS .5s ease-out .45s both}
+  .sbx.play-slide .gT{animation:sbT .5s ease-out .6s both}
+  .sbx.play-slide .def .gT{animation-name:sbTc}
+  .sbx.play-drop .board.on{animation:sbDrop .8s cubic-bezier(.2,.8,.2,1) both}`;
   document.head.appendChild(st);
 
   // 글자가 칸보다 길면 글자 크기를 줄여서 맞춤
@@ -45,11 +60,24 @@
 
   function mount(el) {
     el.classList.add('sbx');
-    el.innerHTML = `<div class="board def"><div class="t team l" data-k="n1"></div><div class="t score l" data-k="s1"></div><div class="t title" data-k="t"></div><div class="t score r" data-k="s2"></div><div class="t team r" data-k="n2"></div></div>`
-      + `<div class="board png"><img class="tm" data-f="BoxTeam1p.png" style="left:189px" alt=""><img class="tm" data-f="BoxTeam2p.png" style="left:1253px" alt=""><img class="st" data-f="BoxStage.png" alt=""><img class="sc" data-f="BoxScore1p.png" style="left:596px" alt=""><img class="sc" data-f="BoxScore2p.png" style="left:1154px" alt="">`
-      + `<div class="t tn" data-k="n1" style="left:204px"></div><div class="t tn" data-k="n2" style="left:1266px"></div><div class="t sn" data-k="s1" style="left:596px"></div><div class="t sn" data-k="s2" style="left:1154px"></div><div class="t ttl" data-k="t"></div></div>`;
-    el._sb = { loaded: null };
+    el.innerHTML = `<div class="board def"><div class="t team l gL" data-k="n1"></div><div class="t score l gS" data-k="s1"></div><div class="t title gT" data-k="t"></div><div class="t score r gS" data-k="s2"></div><div class="t team r gR" data-k="n2"></div></div>`
+      + `<div class="board png"><img class="tm gL" data-f="BoxTeam1p.png" style="left:189px" alt=""><img class="tm gR" data-f="BoxTeam2p.png" style="left:1253px" alt=""><img class="st gT" data-f="BoxStage.png" alt=""><img class="sc gS" data-f="BoxScore1p.png" style="left:596px" alt=""><img class="sc gS" data-f="BoxScore2p.png" style="left:1154px" alt="">`
+      + `<div class="t tn gL" data-k="n1" style="left:204px"></div><div class="t tn gR" data-k="n2" style="left:1266px"></div><div class="t sn gS" data-k="s1" style="left:596px"></div><div class="t sn gS" data-k="s2" style="left:1154px"></div><div class="t ttl gT" data-k="t"></div></div>`;
+    el._sb = { loaded: null, anim: 'slide', at: 0, replay: null, png: null };
+    boards.push(el);
   }
+
+  // ---------- 등장 애니메이션 ----------
+  const boards = [];
+  function play(el) {
+    const s = el._sb; if (!s || s.anim === 'none') return;
+    const now = Date.now(); if (now - s.at < 300) return;   // 신호가 겹쳐 오면 한 번만
+    s.at = now;
+    el.classList.remove('play-slide', 'play-drop'); void el.offsetWidth; el.classList.add('play-' + s.anim);
+  }
+  // OBS 브라우저 소스가 보내는 신호: 소스가 보이기 시작 / 장면이 방송 화면에 나옴
+  addEventListener('obsSourceVisibleChanged', e => { if (e.detail && e.detail.visible) boards.forEach(play); });
+  addEventListener('obsSourceActiveChanged', e => { if (e.detail && e.detail.active) boards.forEach(play); });
 
   // 내 PNG 스킨 불러오기: 없는 그림은 숨기고 글자만 표시, skin.json(선택)으로 글자 색 지정
   async function loadPng(el, id) {
@@ -70,9 +98,13 @@
     } catch {}
   }
 
-  // d = { n1, n2, s1, s2, title } (왼쪽 = 1, 오른쪽 = 2), skin = 서버에서 고른 스킨 id
-  function update(el, d, skin) {
+  // d = { n1, n2, s1, s2, title } (왼쪽 = 1, 오른쪽 = 2), skin = 서버에서 고른 스킨 id, fx = { anim: slide | drop | none, replay: 미리보기를 누른 횟수 }
+  function update(el, d, skin, fx = {}) {
     if (!el._sb) mount(el);
+    const qa = Q.get('anim');
+    el._sb.anim = qa === '0' ? 'none' : (qa === 'slide' || qa === 'drop') ? qa : (fx.anim || 'slide');
+    el.classList.toggle('fx', el._sb.anim !== 'none');
+    if (el._sb.anim === 'none') el.classList.remove('play-slide', 'play-drop');
     const id = Q.get('skin') || skin || 'default', usePng = id !== 'default';
     if (usePng && el._sb.loaded !== id) { el._sb.loaded = id; loadPng(el, id); }
     if (!usePng) el._sb.loaded = null;
@@ -83,6 +115,10 @@
     fit(q('n1'), d.n1 || '', usePng ? 34 : 32, 16); fit(q('n2'), d.n2 || '', usePng ? 34 : 32, 16);
     q('s1').textContent = d.s1 ?? 0; q('s2').textContent = d.s2 ?? 0;
     fit(q('t'), d.title || '', usePng ? 21 : 20, 12);
+    // 스킨 종류가 바뀌거나 [▶ 미리보기]를 누르면 한 번 재생 (게임 중 화면으로 바뀔 때는 overlay-vs.html 이 play 를 부름)
+    const s = el._sb, rp = fx.replay || 0;
+    if ((s.png !== null && s.png !== usePng) || (s.replay !== null && rp && rp !== s.replay)) play(el);
+    s.png = usePng; s.replay = rp;
   }
-  window.Scoreboard = { mount, update };
+  window.Scoreboard = { mount, update, play };
 })();

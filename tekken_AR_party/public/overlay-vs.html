@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><title>증강 대진 공개 (배경 있음)</title>
-<script src="/common.js"></script><script src="/scoreboard.js"></script><script src="/sfx.js"></script>
+<script src="/common.js"></script><script src="/scoreboard.js"></script><script src="/sfx.js"></script><script src="/coin-fx.js"></script><script src="/champ-fx.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&display=swap" rel="stylesheet">
 <style>
   html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font-family: "Pretendard", "Malgun Gothic", sans-serif; color: #fff; }
@@ -107,21 +107,27 @@
   #ig .eff{font-size:15px;color:#d7dbe6;line-height:1.3;margin-top:2px;max-width:600px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #ig .igc{position:absolute;top:calc(var(--igtop) + 96px);left:50%;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:1100px;opacity:0;transition:opacity .4s}
   /* 게임 중 점수판: 그리는 건 /scoreboard.js (기본 디자인 · 내 PNG 스킨, public/skins/README.md). 끄기: ?board=0 */
-  /* VS 화면 점수 (파티: 화면 공유로 이 화면만 보여 주므로 점수를 여기에 · ADR 0010) */
-  .score { position: absolute; left: 50%; top: 600px; transform: translateX(-50%); text-align: center; opacity: 0; transition: opacity .4s; pointer-events: none; }
-  .on.vsin .score.show { opacity: 1; }
-  .score .sl { font-size: 24px; font-weight: 800; letter-spacing: 3px; color: rgba(255,255,255,.75); white-space: nowrap; }
-  .score .sn { display: flex; align-items: center; justify-content: center; gap: 18px; font-size: 128px; font-weight: 900; line-height: 1.05; text-shadow: 0 6px 24px #000; font-variant-numeric: tabular-nums; }
-  .score .sn b { min-width: 90px; } .score .sn .a { color: #ff8a95; } .score .sn .b { color: #8fb4ff; } .score .sn i { font-style: normal; color: #f2c14e; font-size: 96px; }
-  .score .sn b.pop { animation: spop .6s cubic-bezier(.3,1.6,.5,1); } @keyframes spop { 0% { transform: scale(1.9); color: #fff; } 100% { transform: scale(1); } }
+  /* VS 화면 점수 (파티: 화면 공유로 이 화면만 보여 주므로 점수를 여기에 · ADR 0010). 제목 바로 아래 · 가운데 빛줄기와 같은 기울기 */
+  .score { position: absolute; left: 50%; top: 172px; transform: translate(-50%, -26px); opacity: 0; transition: opacity .4s, transform .5s cubic-bezier(.2,1.3,.4,1); pointer-events: none; }
+  .on.vsin .score.show { opacity: 1; transform: translate(-50%, 0); }
+  .score .sn { display: flex; align-items: stretch; height: 116px; transform: skewX(-10deg); border-radius: 10px; overflow: hidden; border: 3px solid #f2c14e; box-shadow: 0 10px 34px rgba(0,0,0,.65), 0 0 26px rgba(242,193,78,.28); background: #0b0d14; }
+  .score .sn > * { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .score .sn > * > * { transform: skewX(10deg); }
+  .score .a, .score .b { width: 134px; } .score .a { background: linear-gradient(160deg, #e0334a, #8e1428); } .score .b { background: linear-gradient(200deg, #3f78f0, #173a95); }
+  .score b { font-size: 88px; font-weight: 900; line-height: .9; color: #fff; text-shadow: 0 4px 14px rgba(0,0,0,.55); font-variant-numeric: tabular-nums; }
+  .score .pips { display: flex; gap: 7px; margin-top: 7px; } .score .pips i { width: 13px; height: 13px; border-radius: 50%; background: rgba(0,0,0,.38); box-shadow: inset 0 0 0 2px rgba(255,255,255,.55); } .score .pips i.on { background: #ffe08a; box-shadow: 0 0 10px #f2c14e; }
+  .score .c { min-width: 132px; padding: 0 16px; } .score .c .g { font-size: 34px; font-weight: 900; color: #f2c14e; white-space: nowrap; line-height: 1.15; } .score .c .w { font-size: 20px; font-weight: 800; color: #cfd5e2; white-space: nowrap; }
+  .score b.pop { animation: spop .6s cubic-bezier(.3,1.6,.5,1); } @keyframes spop { 0% { transform: skewX(10deg) scale(1.8); color: #ffe08a; } 100% { transform: skewX(10deg) scale(1); } }
   #sb{position:absolute;left:0;top:0;width:1920px;height:80px;opacity:0;transform:translateY(-30px);transition:opacity .4s,transform .5s cubic-bezier(.2,.9,.2,1)}
+  #sb.fx{transform:none;transition:opacity .25s}   /* 등장 애니메이션을 켜면 움직임은 scoreboard.js 가 */
   #ig.on #sb{opacity:1;transform:none} body.noboard #sb{display:none}
   /* 결과 안내(증강 효과 메모)는 철권 타이머 아래로: 게임 화면 가운데를 가리지 않게. 높이 조정: ?igcy=172 */
   #ig .igc{top:var(--igcy,172px)}
   #ig.on .igc{opacity:1}#ig .igc .chip{background:rgba(8,10,14,.85);border:1px solid #f2c14e;border-radius:99px;padding:4px 14px;font-size:18px;font-weight:800;white-space:nowrap}
+  #champ{position:absolute;inset:0;z-index:60;pointer-events:none}   /* 우승 화면: 그리는 건 /champ-fx.js */
 </style></head>
 <body>
-<div id="ig"><div id="sb"></div><div class="igs p1" id="ig_p1"><div class="bar"></div><div class="body"></div></div><div class="igs p2" id="ig_p2"><div class="bar"></div><div class="body"></div></div><div class="igc" id="ig_c"></div></div>
+<div id="champ"></div><div id="ig"><div id="sb"></div><div class="igs p1" id="ig_p1"><div class="bar"></div><div class="body"></div></div><div class="igs p2" id="ig_p2"><div class="bar"></div><div class="body"></div></div><div class="igc" id="ig_c"></div></div>
 <div id="root">
   <div id="bg"><div class="half l"><div class="lines"></div></div><div class="half r"><div class="lines"></div></div><div class="seam"></div><div id="sparks"></div><div class="vignette"></div></div>
   <div id="fg">
@@ -129,7 +135,7 @@
     <div class="side p1" id="p1"><div class="pname"></div><div class="ptag">PLAYER 1 · 증강</div><div class="slot"><div class="pillar"></div><div class="cardx back"><div class="q">?</div><div class="w">공개 대기</div></div><div class="cardx front"></div></div></div>
     <div class="side p2" id="p2"><div class="pname"></div><div class="ptag">증강 · PLAYER 2</div><div class="slot"><div class="pillar"></div><div class="cardx back"><div class="q">?</div><div class="w">공개 대기</div></div><div class="cardx front"></div></div></div>
     <div class="vs">VS</div>
-    <div class="score" id="score"><div class="sl"></div><div class="sn"><b class="a">0</b><i>:</i><b class="b">0</b></div></div>
+    <div class="score" id="score"><div class="sn"><div class="a"><b>0</b><div class="pips"></div></div><div class="c"><div class="g"></div><div class="w"></div></div><div class="b"><b>0</b><div class="pips"></div></div></div></div>
     <div class="extras" id="extras"></div>
   </div>
   <div class="flash" id="flash"></div>
@@ -175,8 +181,10 @@ function showScore(v) {
   const el = $('#score'), m = v.match, sr = v.series, b = v.board;
   const sc = sr ? { p1: sr.p1, p2: sr.p2 } : b && b.p1 + b.p2 > 0 ? { p1: b.p1, p2: b.p2 } : null;
   el.classList.toggle('show', !!sc); if (!sc) { lastScore = null; return; }
-  el.querySelector('.sl').textContent = sr ? (m.status === 'done' ? '최종 점수' : `${sr.game}판째 · ${sr.need}승 먼저`) : '점수';
-  const key = m.id + ':' + sc.p1 + ':' + sc.p2, [A, B] = el.querySelectorAll('.sn b');
+  el.querySelector('.g').textContent = sr ? (m.status === 'done' ? '최종' : `${sr.game}판째`) : '점수';
+  el.querySelector('.w').textContent = sr ? `${sr.need}승 먼저` : ''; el.querySelector('.w').style.display = sr ? '' : 'none';
+  el.querySelectorAll('.pips').forEach((p, i) => { const n = i ? sc.p2 : sc.p1; p.innerHTML = sr ? Array.from({ length: sr.need }, (_, k) => `<i class="${k < n ? 'on' : ''}"></i>`).join('') : ''; });
+  const key = m.id + ':' + sc.p1 + ':' + sc.p2, [A, B] = el.querySelectorAll('b');
   if (lastScore && lastScore !== key && lastScore.startsWith(m.id + ':')) {   // 점수가 바뀐 쪽만 튀어 오르게
     const [, o1, o2] = lastScore.split(':').map(Number);
     if (sc.p1 !== o1) { A.classList.remove('pop'); void A.offsetWidth; A.classList.add('pop'); }
@@ -236,6 +244,9 @@ function chipList(v, open) {
     for (const s of ['p1', 'p2']) { const b = ex['ban_' + s]; if (b && b.skipped) continue; if (b && b.blocked) chips.push(`🚫 ${esc(m[s].name)}의 캐릭터 밴: ${esc(b.blocked)} 효과로 발동할 수 없음`); else if (b && b.chars) chips.push(b.chars.length ? `🚫 ${esc(m[s === 'p1' ? 'p2' : 'p1'].name)} 사용 금지: ${b.chars.map(c => esc(c.ko)).join(' · ')}` : `🔓 ${esc(m[s === 'p1' ? 'p2' : 'p1'].name)} 밴 모두 해제`); else if (b && b.pending) chips.push(`🚫 ${esc(m[s].name)} 캐릭터 밴 고르는 중...`); }
     for (const s of ['p1', 'p2']) { const f = ex['fate_' + s]; if (!f) continue; const tg = m[s === 'p1' ? 'p2' : 'p1'].name; if (f.stage === 'done' && f.chosen) chips.push(`🎯 ${esc(tg)} 캐릭터 고정: ${esc(f.chosen.ko)}`); else if (f.stage === 'pick') chips.push(`🎯 운명 지정 후보: ${f.candidates.map(c => esc(c.ko)).join(' · ')} — ${esc(m[s].name)} 고르는 중`); else if (f.stage === 'submit') chips.push(`🎯 ${esc(tg)} 운명 지정 후보 내는 중...`); }
     for (const s of ['p1', 'p2']) { const r = ex['rand_' + s]; if (r && !r.blocked) chips.push(`🎲 ${esc(m[s].name)} ${esc(r.cardName)}: 이번 게임 ${esc(r.name)}`); }   // 도박사 · 모쿠진 랜덤 캐릭터
+    for (const s of ['p1', 'p2']) if (ex['arrow_' + s] && ex['arrow_' + s].pending) chips.push(`🪙 ${esc(m[s].name)} 동전 면 고르는 중...`);
+    for (const t of m.dlc || []) chips.push(`⚠ ${esc(t)}`);   // 유료(DLC) 캐릭터 경고
+    for (const s of ['p1', 'p2']) if (ex['stand_' + s] && ex['stand_' + s].pending) chips.push(`🧍 ${esc(m[s].name)} 대신할 사람 정하는 중...`);
     for (const k of Object.keys(ex)) if (k.startsWith('rule_') && ex[k] && ex[k].text) chips.push(`⚖ ${esc(ex[k].text)}`);   // 상위 효과 때문에 발동하지 못한 것
     if (ex.stand && ex.stand.name) chips.push(`🧍 ${esc(m[ex.stand.side].name)} 대신 ${esc(ex.stand.name)} 플레이`);
     for (const s of ['p1', 'p2']) if (ex['stand_' + s] && ex['stand_' + s].name) chips.push(`🧍 ${esc(m[s].name)} 대신 ${esc(ex['stand_' + s].name)} 플레이`);   // 파티 모드
@@ -243,10 +254,20 @@ function chipList(v, open) {
   }
   return chips;
 }
+function coinShow(m, c) {   // 운명의 화살 동전 연출 (coin-fx.js) — 없으면 예전 팝업
+  const sub = c.by ? `${m[c.by].name}${c.call ? ' — ' + c.call + ' 선택' : ''}` : '';
+  const winner = c.winner ? `${m[c.winner].name} 대진 승리` : '';
+  if (typeof CoinFX !== 'undefined') return CoinFX.play({ result: c.result, sub, winner });
+  return null;
+}
 function popups(v) {
   const m = v.match, ex = m.extras || {};
   const pop = (k, t, s, b) => { if (t && t > (seen[k] || 0)) { const first = seen[k] === undefined; seen[k] = t; if (!first) { SFX.play(k === 'coin' ? 'coin' : k === 'dice' ? 'dice' : 'shine'); $('#popS').textContent = s; $('#popB').textContent = b; $('#popup').className = 'show'; clearTimeout(pop.h); pop.h = setTimeout(() => $('#popup').className = '', 4500); } } else if (seen[k] === undefined) seen[k] = t || 0; };
-  pop('coin', ex.coin && ex.coin.t, '🪙 운명의 화살', ex.coin ? ex.coin.result + (ex.coin.winner ? ' → ' + m[ex.coin.winner].name + ' 승' : '') : '');
+  if (typeof CoinFX !== 'undefined') {   // 운명의 화살: 동전 튕기기 연출
+    const ct = ex.coin && ex.coin.t;
+    if (ct && ct > (seen.coin || 0)) { const first = seen.coin === undefined; seen.coin = ct; if (!first) coinShow(m, ex.coin); }
+    else if (seen.coin === undefined) seen.coin = ct || 0;
+  } else pop('coin', ex.coin && ex.coin.t, '🪙 운명의 화살', ex.coin ? ex.coin.result + (ex.coin.winner ? ' → ' + m[ex.coin.winner].name + ' 승' : '') : '');
   pop('dice', ex.lastDice && ex.lastDice.t, '🎲 주사위', ex.lastDice ? String(ex.lastDice.value) : '');
   pop('rc', ex.randomChar && ex.randomChar.t, '🎰 랜덤 캐릭터', ex.randomChar ? ex.randomChar.name : '');
   for (const s of ['p1', 'p2']) {
@@ -275,12 +296,12 @@ function showIngame(v) {
   const board = v.board && Q.get('board') !== '0';
   if (board) {   // 점수판: 좌우 바꾸기를 반영해 왼쪽/오른쪽 선수 이름과 점수
     const L = v.sideSwap ? 'p2' : 'p1', R = v.sideSwap ? 'p1' : 'p2';
-    Scoreboard.update($('#sb'), { n1: m[L].name, n2: m[R].name, s1: v.board[L], s2: v.board[R], title: v.board.title + (v.board.sub ? ` · ${v.board.sub}` : '') }, v.boardSkin);
+    Scoreboard.update($('#sb'), { n1: m[L].name, n2: m[R].name, s1: v.board[L], s2: v.board[R], title: v.board.title + (v.board.sub ? ` · ${v.board.sub}` : '') }, v.boardSkin, v.boardFx);
   }
   $('#sb').style.display = board ? '' : 'none';   // 점수 정보가 없으면 점수판을 숨김
   const sr = v.series && !board ? (v.sideSwap ? `${v.series.p2} : ${v.series.p1}` : `${v.series.p1} : ${v.series.p2}`) : null;   // 띠와 같은 좌우로 (점수판이 있으면 점수판에)
   $('#ig_c').innerHTML = (sr ? `<div class="chip" style="font-size:22px">${v.series.game}판째 · ${sr} <span style="opacity:.7;font-size:15px">(${v.series.need}승 먼저)</span></div>` : '') + chipList(v, true).filter(c => !/ 중\.\.\.|고르는 중|내는 중/.test(c)).map(c => `<div class="chip">${c}</div>`).join('');
-  if (!$('#ig').classList.contains('on')) { $('#ig').classList.add('on'); SFX.play('whoosh'); }
+  if (!$('#ig').classList.contains('on')) { $('#ig').classList.add('on'); Scoreboard.play($('#sb')); SFX.play('whoosh'); }
 }
 function hideIngame() { $('#ig').classList.remove('on'); }
 // 게임 중에서 다시 VS 화면으로: 연출 없이 바로 보여 줌
@@ -289,8 +310,23 @@ function quickShow(v) {
   root.className = 'on names vsin';
   document.querySelectorAll('.slot').forEach(sl => { sl.className = 'slot shown' + (sl.classList.contains('t-prism') ? ' t-prism' : ''); });
 }
+// 우승 화면 (결승이 끝나면). 결승 결과를 4초 보여 준 뒤 나옴
+let champKey = null, champT = null;
+function champion(v) {
+  const c = v.champion;
+  if (!c) { if (champKey) { ChampFX.hide($('#champ')); champKey = null; } return false; }
+  const left = (c.at || 0) + 4000 - Date.now();
+  if (left > 0) { clearTimeout(champT); champT = setTimeout(() => render(v), left + 50); return false; }
+  const key = c.name + ':' + c.at;
+  if (champKey !== key) {
+    champKey = key;
+    ChampFX.show($('#champ'), c);
+  }
+  return true;
+}
 function render(v) {
   SFX.configure(v.overlay);
+  if (v.champion !== undefined && champion(v)) { busy = busy.then(async () => { hideIngame(); if (cur.visible) await playOut(); cur = { id: null, open: false, visible: false, replay: 0 }; }); return; }
   busy = busy.then(async () => {
     const m = v.match, visible = !!m && v.overlay.mode !== 'hidden';
     const replay = v.overlay.replayAt || 0;

@@ -67,8 +67,8 @@ function oppDecisionsHTML() {
 function standHTML() {
   const st = V.stand; if (!st) return '';
   if (!st.pending) return st.name ? `<div class="panel">🧍 스탠드 술사: ${esc(nm(st.side))} 대신 <b>${esc(st.name)}</b> 플레이</div>` : '';
-  if (st.side !== ROLE) return `<div class="panel">🧍 ${esc(nm(st.side))}이(가) 대신 플레이할 시청자를 지목하는 중...</div>`;
-  return `<div class="panel" style="border-color:var(--gold)"><b>🧍 스탠드 술사</b> — 내 방송 시청자 중 대신 플레이할 사람을 지목하세요
+  if (st.side !== ROLE) return `<div class="panel">🧍 ${esc(nm(st.side))}이(가) 대신 플레이할 사람을 정하는 중...</div>`;
+  return `<div class="panel" style="border-color:var(--gold)"><b>🧍 스탠드 술사</b> — 나 대신 플레이할 사람을 정하세요 (내 방송 시청자 · 주최자 등)
     <div class="chips">${st.candidates.map(n => `<button class="small" data-act="standPick" data-name="${esc(n)}">${esc(n)}</button>`).join('') || '<span class="sub">최근 채팅한 시청자가 없어요</span>'}</div>
     <div class="row" style="margin-top:8px"><input id="standName" placeholder="이름 직접 입력" value="${esc(standName)}"><button class="small go" data-act="standGo">지목</button><button class="small" data-act="standRandom">🎲 랜덤</button></div></div>`;
 }
@@ -110,6 +110,7 @@ function controlHTML() {
       ${ph === 'live' ? `<button class="winbtn go" data-act="winner" data-side="a" ${V.blockers.length ? 'disabled' : ''}>🏆 ${esc(nm('a'))} 승리</button><button class="winbtn go" data-act="winner" data-side="b" ${V.blockers.length ? 'disabled' : ''}>🏆 ${esc(nm('b'))} 승리</button>` : ''}
       ${me === 'a' && ['prep', 'live'].includes(ph) ? `<button class="small ghost" data-act="cancel">경기 취소</button>` : ''}
       ${me === 'a' ? `<button class="small ghost" data-act="reset">처음부터 (점수·카드 초기화)</button>` : ''}
+      ${ph === 'live' && V.match && V.match.coinWinner ? `<button class="winbtn go" data-act="arrowFinish">🪙 ${esc(V.match[V.match.coinWinner].name)} 승리로 결과 보내기</button>` : ''}
     </div>${vb}
     <p class="sub">승자는 두 스트리머 누구나 입력할 수 있어요. ${me === 'b' ? '' : '대결이 끝나면 처음부터를 눌러 다시 시작하세요.'}</p></div>`;
 }
@@ -125,7 +126,7 @@ function setupHTML() {
       <label>카드 투표 시간(초) <input id="voteSec" type="number" value="${s.voteSec}"></label><label>공개 시 투표 시간(초) <input id="revealSec" type="number" value="${s.revealSec}"></label>
       <label>후보 장수 <input id="initialChoices" type="number" min="2" max="5" value="${s.initialChoices}"></label>
       <label class="chk"><input type="checkbox" id="showCounts" ${s.showCounts ? 'checked' : ''}> 오버레이에 득표수 표시</label><label class="chk"><input type="checkbox" id="bareDigits" ${s.bareDigits ? 'checked' : ''}> 숫자만 쳐도 투표 (! 없이)</label>
-      <label class="chk"><input type="checkbox" id="loserChoice" ${s.loserChoice ? 'checked' : ''}> 진 쪽도 유지/새로 뽑기 선택</label>
+      <label class="chk"><input type="checkbox" id="loserChoice" ${s.loserChoice ? 'checked' : ''}> 진 쪽도 유지 / 새 카드 2장 선택</label>
       <label class="chk"><input type="checkbox" id="cheerOn" ${s.cheer.on ? 'checked' : ''}> 응원 게이지 켜기</label>
       <label>${esc(nm('a'))} 게이지 칸 <input id="maxA" type="number" value="${s.cheer.max.a}"></label><label>${esc(nm('b'))} 게이지 칸 <input id="maxB" type="number" value="${s.cheer.max.b}"> <span class="sub">시청자 수 차이가 크면 칸 수로 맞춰요</span></label>
       <label>!응원 간격(초) <input id="cooldown" type="number" value="${s.cheer.cooldownSec}"></label><label>후원 1점 = (원) <input id="won" type="number" value="${s.cheer.wonPerPoint}"></label>` : ''}
@@ -209,7 +210,7 @@ document.addEventListener('click', e => {
     multiGo: () => act('choose', { key: d.key, k: sel[d.key] }).then(() => { delete sel[d.key]; }),
     voteClose: () => act('voteClose'), voteExtend: () => act('voteExtend', { sec: 15 }), voteForce: () => act('voteClose', { k: d.k }),
     sideSwap: () => act('sideSwap'), gameStart: () => act('gameStart', { on: true }), gameBack: () => act('gameStart', { on: false }),
-    reroll: () => act('reroll'), standPick: () => act('standPick', { name: d.name }), standGo: () => act('standPick', { name: ($('#standName') || {}).value }), standRandom: () => act('standPick', { random: true }),
+    arrowFinish: () => act('arrowFinish'), reroll: () => act('reroll'), standPick: () => act('standPick', { name: d.name }), standGo: () => act('standPick', { name: ($('#standName') || {}).value }), standRandom: () => act('standPick', { random: true }),
     cheerAdd: () => act('cheerAdjust', { side: d.side, pts: 5 }),
     chConnect: () => { const v = $('#ch_' + d.side).value; return act('channel', { side: d.side, channel: v }).then(() => { delete typed['ch_' + d.side]; toast('연결을 시작했어요. 오른쪽 상태가 "연결됨"이 되면 끝이에요.'); }); },
     chStop: () => act('channelStop', { side: d.side }).then(() => { delete typed['ch_' + d.side]; }),

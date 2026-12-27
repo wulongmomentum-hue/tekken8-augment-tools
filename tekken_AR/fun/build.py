@@ -18,6 +18,7 @@ chars = json.load(open(os.path.join(R, 'config', 'characters.json'), encoding='u
 sfx = rd(R, 'public', 'sfx.js')
 engine = rd(R, 'engine.js')
 party = rd(PARTY, 'party.js')
+mods = {k: rd(PARTY, k + '.js') for k in ('bans', 'fate', 'arrow', 'picks')}
 
 # 즐기기용: 증강 공개는 버튼을 눌렀을 때 (파티 모드는 고르면 바로 공개)
 old = 'if (m && E.canReveal(m)) E.reveal(m.id);'
@@ -36,9 +37,9 @@ window.SFX = parent.SFX;
     if (u.startsWith('/')) return new Response('{}', { status: 404 });
     return real(u, o); }; })();
 </script>"""
-tag = '<script src="/common.js"></script><script src="/scoreboard.js"></script><script src="/sfx.js"></script>'
+tag = '<script src="/common.js"></script><script src="/scoreboard.js"></script><script src="/sfx.js"></script><script src="/coin-fx.js"></script><script src="/champ-fx.js"></script>'
 assert tag in ov, 'overlay-vs.html 의 스크립트 줄을 찾지 못했습니다'
-ov = ov.replace(tag, shim + '<script>' + js(rd(R, 'public', 'common.js')) + '</script><script>' + js(rd(R, 'public', 'scoreboard.js')) + '</script>')
+ov = ov.replace(tag, shim + '<script>' + js(rd(R, 'public', 'common.js')) + '</script><script>' + js(rd(R, 'public', 'scoreboard.js')) + '</script><script>' + js(rd(R, 'public', 'coin-fx.js')) + '</script><script>' + js(rd(R, 'public', 'champ-fx.js')) + '</script>')
 tag2 = '<script src="/vs-fx.js"></script>'
 assert tag2 in ov, 'overlay-vs.html 의 vs-fx.js 줄을 찾지 못했습니다'
 ov = ov.replace(tag2, '<script>' + js(rd(R, 'public', 'vs-fx.js')) + '</script>')
@@ -46,6 +47,7 @@ ov = ov.replace(tag2, '<script>' + js(rd(R, 'public', 'vs-fx.js')) + '</script>'
 t = (t.replace('__SFX__', 'window.SFX_LAZY = true;\n' + js(sfx) + '\nwindow.SFX = SFX;   // VS 화면(iframe)이 같이 씀')
       .replace('__ASKS__', js(rd(R, 'public', 'asks-ui.js')))
       .replace('__ENGINE__', js(engine))
+      .replace('__PICKS__', '\n'.join("def('%s', function (module, exports, require) {\n%s\n});" % (k, js(v)) for k, v in mods.items()))
       .replace('__PARTY__', js(party))
       .replace('__DECK__', js(json.dumps(deck, ensure_ascii=False)))
       .replace('__CHARS__', js(json.dumps(chars, ensure_ascii=False)))

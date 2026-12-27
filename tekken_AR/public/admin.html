@@ -83,7 +83,7 @@
       </table>
       <div class="row"><span>표시</span>
         <select id="ovMode"><option value="match">📺 방송 대진</option><option value="hidden">숨김 (퇴장 연출)</option></select>
-        <label><input type="checkbox" id="ovEffect"> 효과 문구 표시</label>
+        <label><input type="checkbox" id="ovEffect"> 효과 문구 표시</label> <label><input type="checkbox" id="ovChamp"> 결승이 끝나면 우승 화면</label>
 </div>
       <div class="row"><span>VS ↔ 게임 중</span><span id="igState" class="badge"></span>
         <button class="small primary" data-act="igShow">🎮 게임 시작</button><button class="small" data-act="igHide">↩ VS 화면으로</button></div>
@@ -173,7 +173,7 @@ function render(v) {
   $('#discardN').textContent = v.discard.length + '장';
   $('#discard').innerHTML = v.discard.map((c, i) => `<div title="클릭: 버림 더미에서 빼기" data-act="takeDiscard" data-i="${i}" style="cursor:pointer">${cardHTML(c, { size: 'mini', noEffect: true })}</div>`).join('') || '<span class="sub">비어 있음</span>';
   $('#removed').innerHTML = v.removed.map(c => cardHTML(c, { size: 'mini', noEffect: true })).join('') || '<span class="sub">없음</span>';
-  $('#ovMode').value = v.overlay.mode; $('#ovEffect').checked = v.overlay.showEffect !== false;
+  $('#ovMode').value = v.overlay.mode; $('#ovEffect').checked = v.overlay.showEffect !== false; $('#ovChamp').checked = v.overlay.champ !== false;
   $('#ovAnim').value = v.overlay.anim || 'gacha';
   $('#ovSound').checked = v.overlay.sound !== false;
   if (document.activeElement !== $('#ovVol')) { $('#ovVol').value = Math.round((v.overlay.volume ?? 0.7) * 100); $('#ovVolN').textContent = $('#ovVol').value + '%'; }
@@ -207,7 +207,7 @@ function renderMatches(v) {
       const opn = m[s === 'p1' ? 'p2' : 'p1'].name, b = ex['ban_' + s], f = ex['fate_' + s], d = ex['stand_' + s];
       if (b && b.chars && b.chars.length) extras.push(`🚫 ${esc(opn)} 사용 금지: ${b.chars.map(c => esc(c.ko)).join(' · ')}`);
       if (f && f.chosen) extras.push(`🎯 ${esc(opn)} 캐릭터 고정: ${esc(f.chosen.ko)}`);
-      if (d) extras.push(`🧍 ${esc(m[s].name)} 대신 ${esc(d.name)} 플레이`);
+      if (d && d.name) extras.push(`🧍 ${esc(m[s].name)} 대신 ${esc(d.name)} 플레이${m.status === 'revealed' ? ` <button class="small" data-act="standSet" data-mid="${m.id}" data-side="${s}" data-n="${esc(d.name)}">바꾸기</button>` : ''}`);
     }
     if (ex.mirrorChar) extras.push(`🪞 미러전 캐릭터: ${esc(ex.mirrorChar.name)}`);
     if (ex.coin) extras.push(`🪙 동전: ${esc(ex.coin.result)}${ex.coin.winner ? ' → ' + esc(m[ex.coin.winner].name) + ' 승' : ''}`);
@@ -235,6 +235,7 @@ function renderMatches(v) {
           ${m.status !== 'done' ? `<button class="small danger" data-act="deleteMatch" data-mid="${m.id}">삭제</button>` : ''}
         </div></div>
       <div class="vs">${side('p1')}<div class="mid">VS</div>${side('p2')}</div>
+      ${m.coinWinner ? `<div class="row" style="align-items:center"><button class="primary" data-act="boardFinish" data-mid="${m.id}" style="font-size:18px;padding:12px 18px">🪙 ${esc(m[m.coinWinner].name)} 승리로 결과 보내기</button><span class="sub">동전 연출이 끝난 뒤 누르세요</span></div>` : ''}
       ${v.featured === m.id && m.status === 'revealed' ? (() => { const b = v.board && v.board.mid === m.id ? v.board : { p1: 0, p2: 0 }; const pm = s => `<button class="small" data-act="boardScore" data-side="${s}" data-d="-1">−</button><button class="small" data-act="boardScore" data-side="${s}" data-d="1">+</button>`; return `<div class="row" style="align-items:center"><span class="sub">📊 경기 중 점수판 (방송용, 토나멜과 별개)</span> <b>${esc(m.p1.name)}</b> ${pm('p1')} <b style="font-size:20px">${b.p1} : ${b.p2}</b> ${pm('p2')} <b>${esc(m.p2.name)}</b> <button class="small" data-act="boardReset">0:0</button></div>${m.boardWinner ? `<div class="row" style="align-items:center"><button class="primary" data-act="boardFinish" data-mid="${m.id}" style="font-size:18px;padding:12px 18px">🏆 ${esc(m[m.boardWinner].name)} ${b[m.boardWinner]}:${b[m.boardWinner === 'p1' ? 'p2' : 'p1']} 승리로 결과 보내기</button><span class="sub">점수가 틀리면 보내기 전에 −로 고치세요</span></div>` : ''}${m.loserPending ? `<div class="row" style="align-items:center"><span class="badge warn">😤 ${esc(m.loserPending)} 님이 다음 판 카드를 고르는 중 (유지 / 새 카드)</span> <button class="small" data-act="loserAuto" title="선수가 못 고르면 지금 카드 유지로 처리">자동 유지</button></div>` : ''}`; })() : ''}
       ${extras.length ? `<div class="row">${extras.join(' · ')}</div>` : ''}
       ${(m.askList || []).length ? `<div data-askmid="${m.id}"><div class="sub">✍ 공개 후 입력 대기 — 선수가 개인 화면에서 입력해요. 못 하면 여기서 대신 입력하세요. <button class="small" data-act="skipAsks" data-mid="${m.id}">건너뛰기</button></div>${AsksUI.html(m.askList, { onBehalf: true })}</div>` : ''}
@@ -266,6 +267,7 @@ document.addEventListener('click', e => {
   const d = b.dataset;
   const A = {
     reveal: () => run(() => act('reveal', { mid: d.mid, force: !!d.force }), '공개했습니다'),
+    standSet: () => { const n = prompt('대신 플레이할 사람', d.n || '주최자'); if (n && n.trim()) run(() => act('standSet', { mid: d.mid, side: d.side, name: n.trim() }), '바꿨습니다'); },
     igShow: () => run(() => act('setOverlay', { ingame: true }), '게임 중 화면으로 바꿨습니다'),
     sideSwap: () => run(() => act('sideSwap')), boardScore: () => run(() => act('boardScore', { side: d.side, d: Number(d.d) })), boardReset: () => run(() => act('boardReset')), boardFinish: () => run(() => act('boardFinish', { mid: d.mid }), '결과를 보냈습니다. Tonamel에도 같은 점수를 입력하세요'), loserAuto: () => run(() => act('loserAuto')),
     igHide: () => run(() => act('setOverlay', { ingame: false }), 'VS 화면으로 돌아왔습니다'),
@@ -322,6 +324,7 @@ setInterval(igRender, 1000);
 $('#ovAnim').onchange = e => run(() => act('setOverlay', { anim: e.target.value }), '연출을 바꿨습니다');
 $('#ovReplay').onclick = () => run(() => act('setOverlay', { replay: true }), '등장 연출을 다시 재생합니다');
 $('#ovMode').onchange = e => run(() => act('setOverlay', { mode: e.target.value }));
+$('#ovChamp').onchange = e => run(() => act('setOverlay', { champ: e.target.checked }));
 $('#ovEffect').onchange = e => run(() => act('setOverlay', { showEffect: e.target.checked }));
 $('#dSave').onclick = () => run(() => post('/api/admin/discord/config', { guildId: $('#dGuild').value, categoryId: $('#dCat').value, staffRoleId: $('#dStaff').value, publicChannelId: $('#dPub').value, revealChannelId: $('#dReveal').value, enabled: $('#dEnabled').checked }), '저장했습니다. 봇을 다시 연결합니다');
 $('#dRecheck').onclick = () => run(() => post('/api/admin/discord/recheck'), r => r.problems.length ? '문제 ' + r.problems.length + '개' : '문제 없음');

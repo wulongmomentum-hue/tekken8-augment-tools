@@ -47,8 +47,10 @@ S.settings = { ...defaultState().settings, loserPick: true, bestOf: 3, finalBest
 if (S.featPick === undefined) S.featPick = S.featured || null;
 function pinFeatured() { const want = (S.featPick && S.matches[S.featPick]) ? S.featPick : null; if (S.featPick !== want) S.featPick = want; if (S.featured !== want) S.featured = want; }
 if (!S.discordTrash) S.discordTrash = [];
+if (S.overlay && !S.overlay.animV) { S.overlay.animV = 1; if (S.overlay.anim === 'gacha') S.overlay.anim = 'clash'; }   // 공개 연출 기본값을 충돌로 (예전 기본값 가챠를 한 번만 바꿈 · ADR 0027)
 const E = createEngine({ deck, chars, state: S, hostBans: true, hostOpen: m => picks.list(m) });
-const picks = createPicks({ E: () => E, chars, players: () => S.players });   // 캐릭터 밴 · 운명 지정 · 스탠드 술사 (ADR 0024)
+const picks = createPicks({ E: () => E, chars, players: () => S.players, onToss: m => { if (S.featured === m.id) igOff(); },
+  standOptions: (m, s) => ['주최자', ...S.order.map(P).filter(p => p && p.id !== m.p1 && p.id !== m.p2).map(p => p.name)] });   // 캐릭터 밴 · 운명 지정 · 스탠드 술사 (ADR 0024) · 운명의 화살 (ADR 0026). 동전은 VS 화면에서만 보이므로 던질 때 VS 화면으로
 let saveT;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => fs.writeFile(STATE_FILE, JSON.stringify(S, null, 2), () => {}), 200); }
 
@@ -102,6 +104,8 @@ const bestOfFor = m => (S.settings.finalBestOf && isFinalRound(m.round)) ? S.set
 const needWins = m => Math.ceil(bestOfFor(m) / 2);
 // 점수판이 승리 조건에 닿은 쪽 (없으면 null) — 결과 보내기 버튼 (ADR 0025)
 const boardWinner = m => (m && S.board && S.board.mid === m.id ? ['p1', 'p2'].find(s => S.board[s] >= needWins(m)) : null) || null;
+// 운명의 화살 동전으로 정해진 승자 (없으면 null)
+const coinWinner = m => picks.winnerOf(m);
 function closeLoserPick(m, why) { const p = loserOf(m); if (p) { p.pending = null; E.log(`${p.name}: 패배 후 선택 닫음 (${why}) — 지금 카드 유지`, p.id); } }
 const loserOf = m => [m.p1, m.p2].map(P).find(p => p && p.pending && p.pending.type === 'loserPick' && p.pending.matchId === m.id) || null;
 function pendingView(p) {
@@ -133,7 +137,7 @@ function adminView() {
     rev: S.rev, tournament: S.tournament, tonamelUrl: S.tonamelUrl, autoSync: S.autoSync, settings: S.settings, lastSync, board: S.board || null,
     tiers: deck.tiers, tierCounts: counts, cards: deck.cards.map(c => ({ id: c.id, name: c.name, tier: c.tier, limited: !!c.limited })),
     players: S.order.map(P).filter(Boolean).map(playerRow),
-    matches: liveFirst(S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? picks.merge(m) : [], loserPending: loserOf(m) ? loserOf(m).name : null, needWins: needWins(m), boardWinner: m.status === 'revealed' ? boardWinner(m) : null }))),
+    matches: liveFirst(S.matchOrder.map(id => S.matches[id]).filter(Boolean).map(m => ({ ...E.matchView(m), side: m.side, blockers: [m.p1, m.p2].map(P).filter(p => p.pending).map(p => p.name), askList: m.status === 'revealed' ? picks.merge(m) : [], loserPending: loserOf(m) ? loserOf(m).name : null, needWins: needWins(m), boardWinner: m.status === 'revealed' ? boardWinner(m) : null, coinWinner: m.status === 'revealed' ? coinWinner(m) : null }))),
     discard: S.discard.map(E.cardView), removed: S.removed.map(E.cardView), featured: S.featured, overlay: S.overlay, breakInfo: breakView(),
     log: S.log.slice(-60).reverse().map(l => ({ t: l.t, text: l.text })),
     discord: { ...bot.status(), config: bot.publicConfig(), roster: S.roster, unmatched: S.order.map(P).filter(p => p && !idOf(p.name)).map(p => p.name) },
@@ -160,7 +164,13 @@ function breakView() {
 function overlayView() {
   const m = S.featured && S.matches[S.featured];
   const b = S.board && m && S.board.mid === m.id ? S.board : { p1: 0, p2: 0 };   // 경기 중 점수판: 운영자가 +/-로 맞추는 이번 대진 점수 (토나멜과 별개)
-  return { rev: S.rev, tournament: S.tournament, overlay: S.overlay, match: m ? E.matchView(m) : null, ingame: !!(S.overlay && S.overlay.ingame), sideSwap: !!(S.overlay && S.overlay.sideSwap), board: m ? { title: S.tournament, p1: b.p1, p2: b.p2 } : null, boardSkin: skins.current(), breakInfo: breakView() };
+  return { rev: S.rev, tournament: S.tournament, overlay: S.overlay, match: m ? E.matchView(m) : null, ingame: !!(S.overlay && S.overlay.ingame), sideSwap: !!(S.overlay && S.overlay.sideSwap), board: m ? { title: S.tournament, p1: b.p1, p2: b.p2 } : null, ...skins.view(), breakInfo: breakView(), champion: championView(m) };
+}
+// 우승 화면: 📺 대진이 결승이고 결과가 났을 때 (결과를 4초 보여 준 뒤 · ADR 0027). 3위는 3위 결정전 결과가 있으면
+function championView(m) {
+  if (!m || m.status !== 'done' || !m.winner || !isFinalRound(m.round) || S.overlay.champ === false || S.overlay.mode === 'hidden') return null;
+  const lose = m.winner === 'p1' ? 'p2' : 'p1', t = S.matchOrder.map(id => S.matches[id]).find(x => x && x.status === 'done' && x.winner && is3rd(x.round));
+  return { name: P(m[m.winner]).name, card: E.cardView(m.eff && m.eff[m.winner]), runnerUp: P(m[lose]).name, third: t ? P(t[t.winner]).name : null, title: S.tournament, at: m.doneAt || 0, used: E.usedCards(m[m.winner], m.eff && m.eff[m.winner]) };
 }
 function playerView(p) {
   const m = E.activeMatchOf(p.id) || S.matchOrder.map(id => S.matches[id]).filter(x => x && (x.p1 === p.id || x.p2 === p.id)).pop();
@@ -216,6 +226,8 @@ const adminOps = {
     if (how !== undefined) e.how = String(how).slice(0, 300);
   },
   boardSkin({ id }) { skins.select(id); },   // 게임 중 점수판 스킨 고르기
+  boardAnim({ anim }) { skins.setAnim(anim); },   // 점수판 등장 애니메이션
+  boardReplay() { skins.replay(); },   // [▶ 미리보기]
   setTournament({ name }) { S.tournament = String(name || '').slice(0, 80) || S.tournament; },
   setSettings(p) {
     const s = { ...S.settings };
@@ -256,7 +268,8 @@ const adminOps = {
   reveal({ mid, force }) { E.reveal(mid, { force: !!force }); },
   winner({ mid, side }) { const m = S.matches[mid]; if (m) closeLoserPick(m, '대진 결과 입력'); if (m && S.board && S.board.mid === mid && S.board.p1 + S.board.p2 > 0) m.resultScore = { p1: S.board.p1, p2: S.board.p2 }; E.setWinner(mid, side); if (S.featured === mid) igOff(); },   // 결과가 나면 VS 화면(결과)으로
   undoWinner({ mid }) { E.undoWinner(mid); if (S.matches[mid]) delete S.matches[mid].resultScore; },
-  gm({ mid, action, side, arg }) { E.gmAction(mid, action, side || null, arg); },
+  standSet({ mid, side, name }) { picks.setStand(S.matches[mid], side, name, '운영자가 정함'); },   // 스탠드 술사: 대신할 사람 바꾸기
+  gm({ mid, action, side, arg }) { E.gmAction(mid, action, side || null, arg); if (action === 'coin' && S.featured === mid) igOff(); },
   // 경기 중 점수판 점수 (+1/-1). 대진이 바뀌면 0:0부터
   boardScore({ side, d }) {
     const m = S.featured && S.matches[S.featured]; if (!m) throw new Error('📺 방송 중인 대진이 없어요.'); if (!['p1', 'p2'].includes(side)) throw new Error('잘못된 요청');
@@ -273,7 +286,7 @@ const adminOps = {
       if (S.settings.loserPick !== false && !boardWinner(m) && m.status === 'revealed') { try { E.offerLoserPick(m.id, ls); } catch (e) { E.log(`패배 후 선택을 열지 못함: ${e.message}`); } }
     } else closeLoserPick(m, '점수 되돌림');   // 점수를 내리면 그 판 때문에 열린 선택은 닫음 (지금 카드 유지)
   },
-  boardFinish({ mid }) { const m = S.matches[mid], w = boardWinner(m); if (!w) throw new Error('점수판이 아직 승리 조건에 닿지 않았어요.'); adminOps.winner({ mid, side: w }); },   // 점수판 점수 그대로 결과 확정
+  boardFinish({ mid }) { const m = S.matches[mid], w = coinWinner(m) || boardWinner(m); if (!w) throw new Error('점수판이 아직 승리 조건에 닿지 않았어요.'); adminOps.winner({ mid, side: w }); },   // 점수판 점수 그대로 결과 확정
   loserAuto() { const m = S.featured && S.matches[S.featured]; const p = m && loserOf(m); if (!p) throw new Error('패배 후 선택을 기다리는 선수가 없어요.'); E.resolvePending(p.id, 'auto'); },   // 지금 카드 유지로 처리
   boardReset() { const m = S.featured && S.matches[S.featured]; S.board = m ? { mid: m.id, p1: 0, p2: 0 } : null; },
   sideSwap() { S.overlay = { ...S.overlay, sideSwap: !(S.overlay && S.overlay.sideSwap) }; },   // 경기 중 표시 좌우 바꾸기 (철권에서 왼쪽 선수가 2P일 때)
@@ -288,6 +301,7 @@ const adminOps = {
     const o = { ...S.overlay };
     if (p.mode) { if (!['match', 'hidden'].includes(p.mode)) throw new Error('표시 모드 오류'); o.mode = p.mode; }
     if (p.showEffect !== undefined) o.showEffect = !!p.showEffect;
+    if (p.champ !== undefined) o.champ = !!p.champ;   // 우승 화면 쓰기
     if (p.sound !== undefined) o.sound = !!p.sound;
     if (p.volume !== undefined) o.volume = Math.max(0, Math.min(1, Number(p.volume) || 0));
     if (p.ingameAuto !== undefined) o.ingameAuto = Math.max(0, Math.min(600, Math.round(Number(p.ingameAuto) || 0)));
@@ -529,7 +543,7 @@ const server = http.createServer(async (req, res) => {
     }
     // ----- OBS 오버레이 (운영 PC) -----
     if (Pn === '/api/overlay/poll') { const rev = Number(url.searchParams.get('rev')); return waitFor(waiters.overlay, req, () => S.rev !== rev, () => json(res, 200, overlayView())); }
-    if (Pn === '/api/skins') { if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '운영 PC에서만 가능합니다.' }); return json(res, 200, { ok: true, current: skins.current(), list: skins.list() }); }   // 게임 중 점수판 스킨 목록
+    if (Pn === '/api/skins') { if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '운영 PC에서만 가능합니다.' }); return json(res, 200, { ok: true, current: skins.current(), anim: skins.anim(), list: skins.list() }); }   // 게임 중 점수판 스킨 목록
     // ----- 운영자 -----
     if (Pn.startsWith('/api/admin')) {
       if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '운영 PC에서만 가능합니다.' });
@@ -607,6 +621,8 @@ function renderEvent(p, ev) {
     embeds: d.options.map(id => cardEmbed(id, id === (p.pending && p.pending.keep) ? '✋ 지금 카드' : '🎁 새 카드')),
     components: [{ type: 1, components: d.options.map(id => btn((id === (p.pending && p.pending.keep) ? `✋ 유지 — ${E.cardName(id)}` : `🎁 ${E.cardName(id)}`).slice(0, 78), `ar:lose:${p.id}:${id}`, id === (p.pending && p.pending.keep) ? 3 : 1)) }] };
   if (ev.type === 'adopt') return { content: '🐶 **너 입양** — 버림 더미에서 나온 카드 중 하나를 골라 주세요. 고르면 그 증강이 됩니다.', embeds: d.options.map(id => cardEmbed(id)), components: [{ type: 1, components: d.options.map(id => btn(E.cardName(id).slice(0, 70), `ar:adopt:${p.id}:${id}`)) }] };
+  if (ev.type === 'ask' && d.kind === 'arrow') return { content: '🪙 **운명의 화살 — 동전 면을 골라 주세요!**\n고르는 즉시 동전을 던져요. 고른 면이 나오면 이 대진을 이기고, 아니면 져요. (되돌릴 수 없어요)',
+    components: [{ type: 1, components: [btn('🪙 앞', `ar:coin:${p.id}:앞`), btn('🪙 뒤', `ar:coin:${p.id}:뒤`)] }] };
   if (ev.type === 'ask') return publicBase()
     ? { content: `✍ **공개 후 입력할 차례예요 — ${d.title}**\n아래 버튼으로 개인 화면을 열어 입력해 주세요. 화면이 안 열리면 **운영진에게 입력할 내용을 알려 주세요** (운영진이 대신 넣어요). 입력이 끝나야 경기 결과를 넣을 수 있어요.`, components: [linkRow(p)] }
     : { content: `✍ **공개 후 입력할 차례예요 — ${d.title}**\n**운영진에게 입력할 내용을 알려 주세요.** 운영진이 대신 넣어요. 입력이 끝나야 경기 결과를 넣을 수 있어요.` };
@@ -671,6 +687,13 @@ function onButton(id, uid, isStaff) {
     if (!p.pending || p.pending.type !== 'adopt') return { content: '이미 선택을 마쳤습니다.' };
     E.resolvePending(p.id, arg); touch();
     return { content: `선택 완료: **${E.cardName(p.card)}**` };
+  }
+  if (action === 'coin') {
+    if (!mine) return { content: '선택은 선수 본인만 할 수 있습니다. 운영진은 대시보드 ③에서 대신 골라 주세요.' };
+    const m = E.activeMatchOf(p.id), a = m && picks.list(m).find(x => x.kind === 'arrow' && m[x.side] === p.id);
+    if (!a) return { content: '이미 동전을 던졌거나 고를 차례가 아닙니다.' };
+    playerOps.ask(p, { id: a.id, value: arg }); touch();
+    return { content: `🪙 **${arg}** 선택 완료! 동전을 던졌어요. 결과는 방송 화면에서 확인하세요.` };
   }
   if (action === 'dice') {
     if (!mine) return { content: '본인만 굴릴 수 있습니다.' };

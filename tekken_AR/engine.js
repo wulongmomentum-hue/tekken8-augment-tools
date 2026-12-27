@@ -233,6 +233,8 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
       applyConvert(m); applyHeldReroll(m);
     }
     m.cards = { p1: S.players[m.p1].card, p2: S.players[m.p2].card };
+    m.used = m.used || { p1: [], p2: [] };   // 이 대진에서 들고 공개한 증강 (판 사이에 바꾸면 이어서 쌓임 · 우승 화면용)
+    for (const s of SIDES) if (m.cards[s] && m.used[s][m.used[s].length - 1] !== m.cards[s]) m.used[s].push(m.cards[s]);
     m.eff = { ...m.cards };
     // ② 바꿔! (대진 한정 맞바꿈, 둘 다면 서로 무효)
     const sw = SIDES.filter(s => m.cards[s] === 'swap');
@@ -267,7 +269,7 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
       if (c.randomChar === 'onReveal' && !m.extras.mirrorChar) m.extras.mirrorChar = { ...randomChar(), roulette: true, t: Date.now() };
       if (SELF_RANDOM[c.id] && !m.extras[`rand_${s}`]) m.extras[`rand_${s}`] = { card: c.id, cardName: c.name, ...randomChar(), t: Date.now(), game: 1 };
     }
-    charRules(m);
+    charRules(m); noteDlc(m);
   }
   // 도박사 · 모쿠진: 매 게임 카드 주인의 캐릭터를 랜덤으로 (rand_p1 / rand_p2)
   const SELF_RANDOM = { gambler: 1, mokujin: 1 };
@@ -283,6 +285,26 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
       if (m.eff[s] === 'mirror' && m.eff[t] === 'mokujin') once(`rule_mirrorMoku_${s}`, `거울: 모쿠진 효과로 발동할 수 없었습니다.`);
       if (m.eff[s] === 'mirror' && ex[`rand_${t}`] && ex[`rand_${t}`].card === 'gambler' && !ex[`rand_${t}`].blocked) once(`rule_mirrorGamb_${s}`, `거울: 도박사 효과가 우선 — ${S.players[m[t]].name}의 랜덤 캐릭터로 양쪽 미러전`);
     }
+  }
+  // 유료(DLC) 캐릭터 경고: 막지는 않고, 써야 하는 사람이 없을 수 있다고 알리기만 함. 스스로 고른 캐릭터는 알리지 않음 (docs/adr/0027)
+  function dlcWarnings(m) {
+    const ex = m.extras || {}, out = []; if (!m.eff) return out;
+    const isDlc = id => !!(chars().find(c => c.id === id) || {}).dlc, mc = ex.mirrorChar;
+    const fixed = s => { const f = ex[`fate_${other(s)}`]; return !!(f && f.chosen); };   // 운명 지정으로 정해진 쪽은 랜덤을 따르지 않음
+    const add = (c, sides, k) => { if (sides.length) out.push({ key: `${k}:${c.id}`, sides, text: `유료(DLC) 캐릭터 ${c.name || c.ko} — ${sides.map(s => S.players[m[s]].name).join(' · ')} 님에게 없으면 그 게임 패배 처리` }); };
+    if (mc && isDlc(mc.id)) add(mc, SIDES.filter(s => m.eff[s] !== 'mokujin' && !fixed(s)), `twist${mc.t}.${mc.game || 1}`);
+    for (const s of SIDES) {
+      const t = other(s), r = ex[`rand_${s}`], mr = ex[`mirror_${s}`], f = ex[`fate_${s}`];
+      if (r && !r.blocked && isDlc(r.id)) add(r, r.card === 'gambler' && m.eff[t] === 'mirror' ? [s, t] : [s], `rand${r.t}.${r.game || 1}`);
+      if (mr && isDlc(mr.char.id) && m.eff[s] === 'mirror' && !ex[`rand_${t}`]) add(mr.char, [t], `mirror${mr.t}`);
+      if (f && f.chosen && isDlc(f.chosen.id) && /랜덤/.test(f.submitHow || '')) add(f.chosen, [t], 'fate');
+    }
+    return out;
+  }
+  function noteDlc(m) {
+    const told = m.extras.dlcTold || [];
+    for (const w of dlcWarnings(m)) if (!told.includes(w.key)) { told.push(w.key); m.notes.push(`⚠ ${w.text}`); }
+    if (told.length) m.extras.dlcTold = told;
   }
   const randomChar = () => { const c = choose(chars()); return { id: c.id, name: c.ko || c.name }; };
   // 캐릭터를 강제로 정하는 상위 효과가 있으면 캐릭터 밴 계열은 발동할 수 없음 → 안내만 남기고 밴 단계를 건너뜀
@@ -322,6 +344,7 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
       m.notes.push(`🎲 ${r.cardName}: ${why || '새 게임'} — ${S.players[m[s]].name}의 이번 게임 캐릭터는 ${c.name}`);
       log(`${roundText(m)} ${r.cardName} 다시 뽑기 (${S.players[m[s]].name}): ${c.name}`); done = true;
     }
+    noteDlc(m);
     return done;
   }
 
@@ -419,7 +442,7 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
     if (a.kind === 'goldSun') v.options = [{ k: 'nullify', label: `무효로 한다 — ${cardName(m.eff[other(a.holder)])}을(를) 이번 대진에서 무효` }, { k: 'steal', label: `뺏어온다 — ${cardName(m.eff[other(a.holder)])}을(를) 이번 대진 동안 내가 사용` }];
     if (a.kind === 'sphinxA') { v.question = a.q; v.options = [{ k: 'O', label: 'O (맞다)' }, { k: 'X', label: 'X (아니다)' }]; }
     if (a.kind === 'release') v.options = a.options || releaseOptions(m, a.holder);
-    if (a.kind === 'mirror') v.chars = chars().map(c => ({ id: c.id, ko: c.ko || c.name }));
+    if (a.kind === 'mirror') v.chars = chars().map(c => ({ id: c.id, ko: c.ko || c.name, dlc: !!c.dlc }));
     return v;
   }
   function pendingAsks(mid) { const m = matchOf(mid); return m ? asksOpen(m).map(a => askView(m, a)) : []; }
@@ -473,6 +496,7 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
       m.notes.push(`해제: ${H.name} — ${o.label}${how}`);
     }
     raw.status = 'done'; raw.answer = value; tellAsks(m);
+    if (a.kind === 'mirror') { const last = m.notes.pop(); noteDlc(m); m.notes.push(last); }   // 경고는 결과 안내 앞에
     log(`${roundText(m)} ${m.notes[m.notes.length - 1]}`);
     announce('update', { matchId: m.id });
     for (const s of SIDES) notify(m[s], 'matchUpdate', { matchId: m.id, note: m.notes[m.notes.length - 1] });
@@ -662,6 +686,15 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
     notify(p.id, 'loserPick', { matchId: m.id, options: p.pending.options });
     return true;
   }
+  // 경기가 끝난 뒤 진 쪽에게 '유지 / 새 카드 2장' 제시 (판마다 경기를 새로 만드는 1:1 · 스트리머 대전)
+  function offerSwap(pid, avoid = [], n = 2) {
+    const p = S.players[pid]; if (!p) return false;
+    const news = drawOptions(pid, n, { allowReroll: false, exclude: [p.card, ...avoid].filter(Boolean) });
+    if (!news.length) return false;
+    p.pending = { type: 'loserPick', matchId: null, keep: p.card, options: [p.card, ...news].filter(Boolean) };
+    log(`${p.name}: 패배 후 선택 — ${p.card ? '유지 또는 ' : ''}새 카드 ${news.length}장`, pid);
+    return true;
+  }
   // 대진 다시 공개: 카드가 바뀌었을 때 공개 시 효과(모방·밴·주사위·공개 후 입력 등)를 처음부터 다시 적용
   function rereveal(m, why) {
     m.extras = {}; m.asks = []; m.notes = [why ? `🔄 ${why} — 대진을 다시 공개` : '🔄 대진을 다시 공개'];
@@ -674,6 +707,16 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
 
   // ---------------- 보기용 ----------------
   const cardView = id => { const c = card(id); return c ? { ...c, tierName: deck.tiers[c.tier].name, color: deck.tiers[c.tier].color } : null; };
+  // 한 선수가 지나온 증강 [{ round, id, name, tierName, color }] — 이어서 쓴 같은 증강은 한 번만, 마지막에 쓴 now 는 뺌 (우승 화면)
+  function usedCards(pid, now) {
+    const out = [];
+    for (const id of S.matchOrder) {
+      const m = S.matches[id], s = m && SIDES.find(x => m[x] === pid); if (!s || !m.cards) continue;
+      for (const c of (m.used && m.used[s].length ? m.used[s] : [m.cards[s]])) { const v = cardView(c); if (v && (!out.length || out[out.length - 1].id !== c)) out.push({ round: String(m.round || '').replace(/\s*#.*$/, ''), id: c, name: v.name, tierName: v.tierName, color: v.color }); }
+    }
+    if (out.length && out[out.length - 1].id === now) out.pop();
+    return out;
+  }
   function matchView(m, viewer) {
     const P = s => S.players[m[s]];
     const revealed = m.status === 'revealed' || m.status === 'done';
@@ -682,7 +725,7 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
       id: m.id, round: m.round, status: m.status, winner: m.winner, tonamelId: m.tonamelId,
       p1: { id: m.p1, name: P('p1').name, card: see('p1') ? cardView(revealed ? m.eff.p1 : P('p1').card) : null, own: revealed ? cardView(m.cards.p1) : null },
       p2: { id: m.p2, name: P('p2').name, card: see('p2') ? cardView(revealed ? m.eff.p2 : P('p2').card) : null, own: revealed ? cardView(m.cards.p2) : null },
-      extras: m.extras, notes: m.notes.slice(-12), revealedAt: m.revealedAt,
+      extras: m.extras, dlc: revealed ? dlcWarnings(m).map(w => w.text) : [], notes: m.notes.slice(-12), revealedAt: m.revealedAt,
       asks: revealed ? asksOpen(m).map(a => ({ id: a.id, kind: a.kind, title: ASK_KO[a.kind], side: a.side, holder: a.holder, who: S.players[m[a.side]].name })) : [],
     };
   }
@@ -690,7 +733,7 @@ function createEngine({ deck, chars, state, rng, hostBans = false, hostOpen = nu
   return {
     S, card, cardName, cardView, tierOf, normName, rkey,
     ensurePlayer, removePlayer, playerByName, assignAll, redraw, assign, draw, toDiscard,
-    createMatch, reveal, canReveal, gmAction, setWinner, undoWinner, resolvePending, offerLoserPick, rereveal, rerollRandomChar, activeMatchOf, matchView, log, notify, announce,
+    createMatch, reveal, canReveal, gmAction, setWinner, undoWinner, resolvePending, offerLoserPick, offerSwap, rereveal, rerollRandomChar, activeMatchOf, matchView, usedCards, log, notify, announce,
     drawOptions, tellAsks, pendingAsks, answerAsk, skipAsks, asksOpen: mid => { const m = matchOf(mid); return m ? asksOpen(m) : []; }, ASK_KO,
   };
 }
@@ -703,7 +746,7 @@ function defaultState() {
     players: {}, order: [], roster: [],
     matches: {}, matchOrder: [],
     discard: [], removed: [], usedOneShot: [],
-    featured: null, overlay: { mode: 'match', showEffect: true, sound: true, volume: 0.7, ingame: false, ingameAuto: 0, ingameUntil: 0, anim: 'gacha', replayAt: 0 },
+    featured: null, overlay: { mode: 'match', showEffect: true, sound: true, volume: 0.7, ingame: false, ingameAuto: 0, ingameUntil: 0, anim: 'clash', replayAt: 0 },
     announce: [], log: [], rev: 0,
   };
 }

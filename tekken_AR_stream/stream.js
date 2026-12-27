@@ -7,7 +7,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { createEngine, defaultState } = require('./engine');
 const { createBans } = require('./bans');
-const { createArrow } = require('./arrow');
+const { createArrow, openPicks } = require('./arrow');
 const { createFate } = require('./fate');
 const { createTeam } = require('./team');
 
@@ -21,15 +21,6 @@ const PRESETS = {
 };
 const WIN_KO = { keep: '유지', loot: '약탈', new: '새 카드' };
 const rid = () => crypto.randomBytes(4).toString('hex');
-// 방송에서만 바뀌는 카드 (docs/adr/0002) — 스트리머가 스탠드 술사를 쓰면 참여 중인 다른 시청자가 대신 플레이
-const STREAM_CARD_OVERRIDES = {
-  'stand-user': {
-    effect: '이번 대진에서 나 대신 주최자가 플레이함 (스트리머가 쓰면 참여 중인 다른 시청자가 대신 플레이)',
-    memo: '방송 전용: 스트리머가 이 카드를 쓰면, 공개 후 스트리머가 참여 중인 시청자(도전자 줄 · 채팅 참여자) 중 한 명을 지목해 대신 플레이시킴. 지목된 시청자가 자기 계정·캐릭터로 대전하고 다른 증강 효과는 그대로 적용. 단 1장, 모방으로 복사 불가',
-  },
-};
-STREAM_CARD_OVERRIDES.arrow = { memo: '방송 전용: 공개되면 카드 주인이 동전 면(앞/뒤)을 고르고 바로 던짐 (시청자는 링크 페이지, 스트리머는 조작 화면, 시간이 지나면 랜덤). 결과는 5초 뒤 대진 승패로 자동 반영. 스핑크스·금태양 등으로 먼저 사라지면 게임을 정상 진행' };
-const streamDeck = deck => ({ ...deck, cards: deck.cards.map(c => STREAM_CARD_OVERRIDES[c.id] ? { ...c, ...STREAM_CARD_OVERRIDES[c.id] } : c) });
 
 function blank() {
   const eng = defaultState();
@@ -46,8 +37,7 @@ function blank() {
   };
 }
 
-function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
-  const deck = streamDeck(baseDeck);
+function createStream({ deck, chars, file, onChange, rng }) {
   const R = rng || { int: n => crypto.randomInt(n) };
   let ST = null, E = null, saveT = null;
   try { ST = { ...blank(), ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { ST = blank(); }
@@ -165,7 +155,7 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
     if (ST.phase !== 'live') throw new Error('공개된 경기가 없어요.');
     const m = match(); if (!m || m.status !== 'revealed') throw new Error('아직 공개 전이에요.');
     if (ST.vote) throw new Error('진행 중인 투표를 먼저 마감하세요.');
-    if (standPending()) throw new Error('스탠드 술사로 대신 플레이할 시청자를 먼저 지목하세요.');
+    if (standPending()) throw new Error('스탠드 술사로 대신 플레이할 사람을 먼저 정하세요.');
     if (arrow.pending(match()).length) throw new Error('운명의 화살 동전 면을 먼저 골라야 해요 (안 되면 랜덤).');
     if (bans.pending(match()).length) throw new Error('캐릭터 밴을 먼저 정해 주세요 (안 되면 랜덤).');
     if (fate.pending(match()).length) throw new Error('운명 지정을 먼저 마쳐 주세요 (안 되면 랜덤).');
@@ -184,7 +174,7 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
       if (!streamerWon) { W.pending = null; }
       else { L.status = 'eliminated'; }
     }
-    // 진 쪽 선택 (유지 / 새로 3장) — 줄 서기의 진 도전자는 떠나므로 없음
+    // 진 쪽 선택 (유지 / 새 카드 2장 · 이긴 쪽 선택이 끝난 뒤) — 줄 서기의 진 도전자는 떠나므로 없음
     ST.loser = null;
     if (ST.settings.loserChoice && !(ST.oppMode === 'queue' && L.id === ST.oPid)) ST.loser = { pid: L.id, mid: m.id };
     ST.phase = 'after';
@@ -212,12 +202,8 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
       const p = P(pid); if (!p || !p.pending) continue;
       const pd = p.pending, side = sideOf(pid);
       if (pd.type === 'initialPick' || pd.type === 'adopt') out.push({ key: `${pid}:${pd.type}:${pd.options.join(',')}`, pid, side, kind: pd.type, options: pd.options.map(id => ({ k: id, label: E.cardName(id), card: E.cardView(id) })) });
+      else if (pd.type === 'loserPick') out.push({ key: `${pid}:loser:${pd.options.join(',')}`, pid, side, kind: 'loser', keep: pd.keep, options: pd.options.map(id => ({ k: id, label: id === pd.keep ? `유지 — ${E.cardName(id)}` : `새 카드 — ${E.cardName(id)}`, card: E.cardView(id) })) });
       else if (pd.type === 'afterWin') out.push({ key: `${pid}:afterWin:${pd.matchId}`, pid, side, kind: 'afterWin', options: pd.options.map(o => ({ k: o, label: WIN_KO[o], card: E.cardView(o === 'keep' ? p.card : o === 'loot' ? pd.loot : pd.newCard) })) });
-    }
-    // 진 쪽 선택은 이긴 쪽 선택이 끝난 뒤 (약탈로 카드가 바뀔 수 있어서)
-    if (ST.loser && !out.some(d => d.kind === 'afterWin')) {
-      const p = P(ST.loser.pid);
-      if (p) out.push({ key: `${p.id}:loser:${ST.loser.mid}`, pid: p.id, side: sideOf(p.id), kind: 'loser', options: [...(p.card ? [{ k: 'keep', label: '유지', card: E.cardView(p.card) }] : []), { k: 'redraft', label: `새로 ${ST.settings.initialChoices}장에서 고르기`, card: null }] });
     }
     // 시청자 팀(채팅 투표로 조작하는 쪽)의 공개 후 선택: 스핑크스 O/X · 금태양 · 해제 · 운명의 화살 동전 면
     const m = match();
@@ -243,14 +229,10 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
     if (d.kind === 'ask' || d.kind === 'coin') {   // 시청자 팀의 공개 후 선택 (채팅 투표)
       const m = match();
       if (d.kind === 'ask') { E.answerAsk(m.id, d.askId, k, how || '채팅 투표'); askNotice(m, p.name); }
-      else { arrow.choose(m, d.holder, k, names(m), how || '채팅 투표'); arrowNotice(m, d.holder); }
-    } else if (d.kind === 'loser') {
-      ST.loser = null;
-      if (k === 'redraft') { if (p.card) { E.toDiscard(p.card, `${p.name} 새로 뽑기`); p.card = null; } offer(p.id); }
-      E.log(`${p.name}: 진 뒤 선택 → ${k === 'keep' ? '유지' : '새로 뽑기'}${how ? ` (${how})` : ''}`);
+      else { arrow.choose(m, d.holder, k, names(m), how || '채팅 투표'); tossed(m); arrowNotice(m, d.holder); }
     } else {
       E.resolvePending(d.pid, k);
-      if (how) E.log(`${p.name}: ${d.kind === 'afterWin' ? '승리 후 ' + WIN_KO[k] : E.cardName(k)} (${how})`);
+      if (how) E.log(`${p.name}: ${d.kind === 'afterWin' ? '승리 후 ' + WIN_KO[k] : d.kind === 'loser' ? '패배 후 ' + (k === d.keep ? '유지' : E.cardName(k)) : E.cardName(k)} (${how})`);
     }
     ST.decided.unshift({ t: Date.now(), side: d.side, name: p.name, kind: d.kind, label: d.options.find(o => o.k === k).label, how: how || CTL_KO[ctlOf(d)] });
     if (ST.decided.length > 20) ST.decided.length = 20;
@@ -319,22 +301,24 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
   function voteTimer() {
     if (ST.vote && Date.now() >= ST.vote.endsAt) { closeVote(); tick(); changed(); }
     const m = match();
-    if (m && ST.phase === 'live' && m.status === 'revealed') { const nm = names(m); bans.check(m, nm); fate.check(m, nm); arrow.check(m, nm); }   // 다시 공개 직후에도 바로 잡히게
+    if (m && ST.phase === 'live' && m.status === 'revealed') openPicks(m, names(m), { bans, fate, arrow });   // 다시 공개 직후에도 바로 잡히게
     if (m && ST.phase === 'live' && team.tick(m, teamSides(m), teamApply)) { tick(); changed(); } if (m && ST.phase === 'live' && bans.pending(m).length) { const before = bans.pending(m); if (bans.timer(m, names(m))) { banNotice(m, before[0]); changed(); } }
-    if (m && ST.phase === 'live' && arrow.pending(m).length) { const before = arrow.pending(m); if (arrow.timer(m, names(m))) { arrowNotice(m, before[0]); changed(); } }
+    if (m && ST.phase === 'live' && arrow.pending(m).length) { const before = arrow.pending(m); if (arrow.timer(m, names(m))) { tossed(m); arrowNotice(m, before[0]); changed(); } }
     if (m && ST.phase === 'live' && fate.pending(m).length) { const before = fate.pending(m); if (fate.timer(m, names(m))) { fateNotice(m, before[0].side); changed(); } }
     if (m && ST.phase === 'live' && asksTick(m)) changed();
-    const d = m && ST.phase === 'live' && arrow.due(m); if (d && !ST.vote) applyArrow(m, d);
   }
   // ---------------- 운명의 화살 ----------------
   function arrowNotice(m, side) { const a = m.extras[`arrow_${side}`]; if (a && a.result) ST.lastVote = { t: Date.now(), who: P(m[side]).name, kind: 'arrow', label: `🪙 ${a.call} 선택 → ${a.result} — ${P(m[a.winner]).name} 승리`, how: a.how || '' }; }
-  // 동전 결과를 승자로 반영 (게임을 하지 않으므로 고르는 중인 밴 · 스탠드 술사는 건너뜀)
-  function applyArrow(m, d) {
-    arrow.markApplied(m, d.side);
-    for (const s of bans.pending(m)) { m.extras[`ban_${s}`] = { n: m.extras[`ban_${s}`].n, chars: [], how: '운명의 화살로 게임을 하지 않음' }; }
-    if (m.extras.stand && m.extras.stand.pending) { m.extras.stand = { side: m.extras.stand.side, name: null, skipped: true }; }
-    fate.skip(m); E.skipAsks(m.id);
-    try { winner(m[d.winner] === ST.sPid ? 'streamer' : 'opponent'); } catch (e) { E.log(`운명의 화살 반영 실패: ${e.message} — 승자를 직접 넣어 주세요`); changed(); }
+  // 동전을 던진 뒤: 게임을 하지 않으므로 남은 입력은 건너뛰고, 연출이 보이게 VS 화면으로
+  function tossed(m) {
+    for (const s of bans.pending(m)) m.extras[`ban_${s}`] = { n: m.extras[`ban_${s}`].n, chars: [], how: '운명의 화살로 게임을 하지 않음' };
+    if (m.extras.stand && m.extras.stand.pending) m.extras.stand = { side: m.extras.stand.side, name: null, skipped: true };
+    fate.skip(m); E.skipAsks(m.id); ST.ingame = null;
+  }
+  // '승리로 결과 보내기' 버튼: 동전으로 정해진 승자를 확정
+  function arrowFinish() {
+    const m = arrowMatch(), w = arrow.winnerOf(m); if (!w) throw new Error('동전으로 정해진 승자가 없어요.');
+    tossed(m); winner(m[w] === ST.sPid ? 'streamer' : 'opponent');
   }
 
   // ---------------- 시청자 팀 (채팅 투표로 조작하는 쪽) ----------------
@@ -403,14 +387,14 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
       fatePick: fp && fp.stage === 'pick' ? { candidates: fp.candidates, endsAt: fp.endsAt, total: fp.endsAt - fp.startedAt } : null };
   }
   const arrowMatch = () => { const m = match(); if (!m || m.status !== 'revealed') throw new Error('공개된 경기가 없어요.'); return m; };
-  function arrowPick(side, call) { const m = arrowMatch(); arrow.choose(m, side, call, names(m), m[side] === ST.sPid ? '' : '스트리머가 정함'); arrowNotice(m, side); changed(); }
-  function arrowRandom(side) { const m = arrowMatch(); arrow.random(m, side, names(m), '랜덤'); arrowNotice(m, side); changed(); }
+  function arrowPick(side, call) { const m = arrowMatch(); arrow.choose(m, side, call, names(m), m[side] === ST.sPid ? '' : '스트리머가 정함'); tossed(m); arrowNotice(m, side); changed(); }
+  function arrowRandom(side) { const m = arrowMatch(); arrow.random(m, side, names(m), '랜덤'); tossed(m); arrowNotice(m, side); changed(); }
   function linkArrow(hash, call) {
     const m = arrowMatch();
     if (!ST.challenger || ST.challenger.hash !== String(hash)) throw new Error('지금 동전을 고를 차례가 아니에요.');
     const side = m.p1 === ST.challenger.pid ? 'p1' : 'p2';
     if (!arrow.pending(m).includes(side)) throw new Error('지금 동전을 고를 차례가 아니에요.');
-    arrow.choose(m, side, call, names(m), '본인 선택'); arrowNotice(m, side); changed();
+    arrow.choose(m, side, call, names(m), '본인 선택'); tossed(m); arrowNotice(m, side); changed();
   }
   // ---------------- 캐릭터 밴 ----------------
   function banNotice(m, side) { const b = m.extras[`ban_${side}`]; if (b && b.chars) ST.lastVote = { t: Date.now(), who: P(m[side]).name, kind: 'ban', label: `캐릭터 밴: ${b.chars.map(c => c.ko).join(', ')}`, how: b.how || '' }; }
@@ -427,7 +411,7 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
   }
 
   // ---------------- 채팅 ----------------
-  const ALIAS = { '유지': 'keep', '약탈': 'loot', '새카드': 'new', '새': 'new', '뉴': 'new', '새로': 'redraft', '새로뽑기': 'redraft' };
+  const ALIAS = { '유지': 'keep', '약탈': 'loot', '새카드': 'new', '새': 'new', '뉴': 'new' };
   function chat({ hash, name, msg, t, keepOnly }) {
     hash = String(hash || name || '?'); name = String(name || '시청자').slice(0, 20); msg = String(msg || '').trim();
     ST.chat.push({ t: t || Date.now(), name, msg: msg.slice(0, 120) }); if (ST.chat.length > 60) ST.chat.splice(0, ST.chat.length - 60);
@@ -441,7 +425,7 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
       const m = msg.match(ST.settings.bareDigits ? /^!?\s*([1-9])$/ : /^!\s*([1-9])$/);
       let k = null;
       if (m) { const o = v.options[Number(m[1]) - 1]; if (o) k = o.k; }
-      else { const a = msg.match(/^!(\S+)$/); if (a && ALIAS[a[1]] && v.options.some(o => o.k === ALIAS[a[1]])) k = ALIAS[a[1]]; }
+      else { const a = msg.match(/^!(\S+)$/); if (a && ALIAS[a[1]]) { const w = ALIAS[a[1]], o = v.options.find(x => x.k === w || (w === 'keep' && x.label.startsWith('유지'))); if (o) k = o.k; } }
       if (k && (!v.self || (v.voter && v.voter.hash === hash))) {
         v.votes[hash] = k;
         if (v.self) { closeVote(); tick(); }   // 도전자 본인은 바로 결정 (링크 대신 채팅에 쳐도 받음)
@@ -452,8 +436,15 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
   }
 
   // ---------------- 자동 진행 ----------------
+  // 진 쪽 선택은 이긴 쪽 선택이 끝난 뒤에 엶 (약탈로 카드가 바뀔 수 있어서)
+  function openLoser() {
+    if (!ST.loser || [ST.sPid, ST.oPid].some(id => P(id) && P(id).pending)) return;
+    const pid = ST.loser.pid, o = P(pid === ST.sPid ? ST.oPid : ST.sPid); ST.loser = null;
+    if (P(pid)) E.offerSwap(pid, [o && o.card]);
+  }
   function tick(depth = 0) {
     for (let guard = 0; guard < 20; guard++) {
+      openLoser();
       const ds = decisions();
       let progressed = false;
       for (const d of ds) {
@@ -485,40 +476,39 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
       }
       ST.phase = 'idle';
     }
-    if (ST.phase === 'live') { standCheck(); bans.check(match(), names(match())); arrow.check(match(), names(match())); fate.check(match(), names(match())); }
+    if (ST.phase === 'live') { standCheck(); openPicks(match(), names(match()), { bans, fate, arrow }); }
     for (const a of E.S.announce) a.sent = true;
   }
-  // ---------------- 스탠드 술사 (방송판) ----------------
-  const sSideOf = m => m.p1 === ST.sPid ? 'p1' : 'p2';
+  // ---------------- 스탠드 술사: 카드 주인 대신 플레이할 사람 (주최자 포함) · 스트리머가 조작 화면에서 정함 ----------------
   function standCheck() {
-    const m = match(); if (!m || m.status !== 'revealed' || !m.eff) return;
-    const side = sSideOf(m);
-    if (m.eff[side] === 'stand-user' && !m.extras.stand) {
-      m.extras.stand = { side, pending: true, t: Date.now() };
-      m.notes.push(`스탠드 술사: ${ST.streamer} 대신 플레이할 시청자를 지목하는 중`);
-    }
+    const m = match(); if (!m || m.status !== 'revealed' || !m.eff || m.extras.stand) return;
+    const side = ['p1', 'p2'].find(x => m.eff[x] === 'stand-user'); if (!side || ['p1', 'p2'].some(x => m.eff[x] === 'arrow')) return;
+    m.extras.stand = { side, pending: true, t: Date.now() };
+    m.notes.push(`스탠드 술사: ${P(m[side]).name} 대신 플레이할 사람을 정하는 중`);
   }
+  const standOwner = () => { const m = match(); return P(m[m.extras.stand.side]).name; };
   function standPending() { const m = match(); return !!(m && m.extras && m.extras.stand && m.extras.stand.pending); }
-  // 후보: 도전자 줄 + 최근 채팅 참여자 (스트리머 · 지금 상대 제외)
+  // 후보: 주최자(카드 주인이 스트리머가 아닐 때) + 도전자 줄 + 최근 채팅 참여자
   function standCandidates() {
-    const out = [], seen = new Set([ST.streamer, oppName()].filter(Boolean));
+    const m = match(), mine = m && m.extras.stand && m[m.extras.stand.side] === ST.sPid;
+    const out = mine ? [] : ['주최자'], seen = new Set([ST.streamer, oppName()].filter(Boolean));
     for (const n of [...ST.queue.map(q => q.name), ...ST.chat.slice().reverse().map(c => c.name)]) { if (!seen.has(n)) { seen.add(n); out.push(n); } if (out.length >= 15) break; }
     return out;
   }
   function standPick(name, { random } = {}) {
     if (!standPending()) throw new Error('지목할 스탠드 술사가 없어요.');
     if (random) { const c = standCandidates(); if (!c.length) throw new Error('후보가 없어요. 이름을 직접 넣어 주세요.'); name = pickRandom(c); }
-    name = String(name || '').trim().slice(0, 20); if (!name) throw new Error('대신 플레이할 시청자 이름을 넣어 주세요.');
-    const m = match(); m.extras.stand = { side: m.extras.stand.side, name, t: Date.now() };
-    m.notes.push(`스탠드 술사: ${ST.streamer} 대신 ${name}이(가) 플레이${random ? ' (랜덤)' : ''}`);
-    E.log(`스탠드 술사 → ${ST.streamer} 대신 ${name}`);
-    ST.lastVote = { t: Date.now(), who: ST.streamer, kind: 'stand', label: `대신 플레이: ${name}`, how: random ? '스탠드 술사 · 랜덤 지목' : '스탠드 술사' };
+    name = String(name || '').trim().slice(0, 20); if (!name) throw new Error('대신 플레이할 사람 이름을 넣어 주세요.');
+    const m = match(), who = standOwner(); m.extras.stand = { side: m.extras.stand.side, name, t: Date.now() };
+    m.notes.push(`스탠드 술사: ${who} 대신 ${name}이(가) 플레이${random ? ' (랜덤)' : ''}`);
+    E.log(`스탠드 술사 → ${who} 대신 ${name}`);
+    ST.lastVote = { t: Date.now(), who, kind: 'stand', label: `대신 플레이: ${name}`, how: random ? '스탠드 술사 · 랜덤 지목' : '스탠드 술사' };
     changed();
   }
   function gm(action, side, arg) {
     const m = match(); if (!m || m.status !== 'revealed') throw new Error('공개된 경기가 없어요.');
     const sk = side ? (side === 'streamer' ? (m.p1 === ST.sPid ? 'p1' : 'p2') : (m.p1 === ST.sPid ? 'p2' : 'p1')) : null;
-    E.gmAction(m.id, action, sk, arg); standCheck(); changed();
+    E.gmAction(m.id, action, sk, arg); if (action === 'coin' && arrow.winnerOf(m)) { for (const x of arrow.pending(m)) delete m.extras[`arrow_${x}`]; tossed(m); } standCheck(); changed();
   }
 
   // ---------------- 보기 ----------------
@@ -533,7 +523,7 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
   function status() {
     const ds = decisions();
     const waitDirect = ds.filter(d => ctlOf(d) === 'direct').map(d => ({ side: d.side, who: P(d.pid).name, kind: d.kind }));
-    if (standPending()) waitDirect.unshift({ side: 'streamer', who: ST.streamer, kind: 'stand' });
+    if (standPending()) waitDirect.unshift({ side: match()[match().extras.stand.side] === ST.sPid ? 'streamer' : 'opponent', who: standOwner(), kind: 'stand' });
     const bm = match(); if (bm && ST.phase === 'live') { for (const s of bans.pending(bm)) waitDirect.unshift({ side: bm[s] === ST.sPid ? 'streamer' : 'opponent', who: P(bm[s]).name, kind: 'ban' }); for (const s of arrow.pending(bm)) waitDirect.unshift({ side: bm[s] === ST.sPid ? 'streamer' : 'opponent', who: P(bm[s]).name, kind: 'arrow' }); for (const f of fate.pending(bm)) { const actor = f.stage === 'submit' ? (f.side === 'p1' ? 'p2' : 'p1') : f.side; waitDirect.unshift({ side: bm[actor] === ST.sPid ? 'streamer' : 'opponent', who: P(bm[actor]).name, kind: f.stage === 'submit' ? 'fateSubmit' : 'fatePick' }); } }
     if (bm && ST.phase === 'live' && bm.status === 'revealed') for (const a of E.pendingAsks(bm.id)) waitDirect.unshift({ side: bm[a.side] === ST.sPid ? 'streamer' : 'opponent', who: a.who, kind: 'ask', label: a.title });
     return { phase: ST.phase, waitDirect };
@@ -549,10 +539,10 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
       oppMode: ST.oppMode, fixedName: ST.fixedName, ctl: ST.ctl, settings: { ...ST.settings, probs: ST.eng.settings.probs }, phase: ST.phase,
       players: { streamer: s ? { name: s.name, card: E.cardView(s.card) } : { name: ST.streamer, card: null }, opponent: o ? { name: o.name, card: secret ? null : E.cardView(o.card), secret } : { name: oppName(), card: null } },
       challenger: ST.challenger ? { name: ST.challenger.name } : null,
-      match: m ? { ...E.matchView(m), streamerSide: m.p1 === ST.sPid ? 'p1' : 'p2', bans: bans.view(m), arrows: arrow.view(m), fates: fate.view(m), askList: m.status === 'revealed' ? E.pendingAsks(m.id) : [] } : null, chars: bans.list(),
+      match: m ? { ...E.matchView(m), streamerSide: m.p1 === ST.sPid ? 'p1' : 'p2', bans: bans.view(m), arrows: arrow.view(m), coinWinner: arrow.winnerOf(m), fates: fate.view(m), askList: m.status === 'revealed' ? E.pendingAsks(m.id) : [] } : null, chars: bans.list(),
       team: team.summary(),
       decisions: decisions().map(d => { const c = ctlOf(d); return { key: d.key, side: d.side, who: P(d.pid).name, kind: d.kind, ctl: c, hidden: c === 'link', options: c === 'link' ? d.options.map(() => ({ k: null, label: '?', card: null })) : d.options }; }),
-      stand: standPending() ? { candidates: standCandidates() } : null, ingame: ingameNow(), sideSwap: !!ST.sideSwap, playBlocker: playBlocker(),
+      stand: standPending() ? { who: standOwner(), candidates: standCandidates() } : null, ingame: ingameNow(), sideSwap: !!ST.sideSwap, playBlocker: playBlocker(),
       vote: voteView(ST.vote, { counts: true }), lastVote: ST.lastVote || null, decided: ST.decided.slice(0, 8),
       queue: ST.queue.map(q => ({ hash: q.hash, name: q.name, t: q.t, played: ST.played.includes(q.hash) })), playedCount: ST.played.length,
       score: ST.score, history: ST.history.slice(0, 12), chat: ST.chat.slice(-40), overlay: ST.overlay, discard: E.S.discard.length,
@@ -578,6 +568,7 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
     if (ST.vote) return '진행 중인 투표를 먼저 마감하세요.';
     if (standPending()) return '스탠드 술사 지목이 남았어요.';
     if (arrow.pending(m).length) return '운명의 화살 동전 면이 남았어요.';
+    if (arrow.winnerOf(m)) return '동전으로 승패가 정해졌어요. 결과 보내기를 눌러 주세요.';
     if (bans.pending(m).length) return '캐릭터 밴이 남았어요.';
     if (fate.pending(m).length) return '운명 지정이 남았어요.';
     const a = E.pendingAsks(m.id)[0]; if (a) return `${a.who}: ${a.title}이(가) 남았어요.`;
@@ -590,7 +581,7 @@ function createStream({ deck: baseDeck, chars, file, onChange, rng }) {
   function vsView() { const m = match(); const show = m && (ST.phase === 'prep' || ST.phase === 'live' || (ST.phase === 'after' && !ST.vote)); return { rev: ST.rev, tournament: ST.title, overlay: ST.overlay, match: show ? E.matchView(m) : null, ingame: ingameNow(), sideSwap: !!ST.sideSwap,
     board: m ? { title: ST.title, p1: m.p1 === ST.sPid ? ST.score.w : ST.score.l, p2: m.p1 === ST.sPid ? ST.score.l : ST.score.w } : null }; }   // 게임 중 점수판: 스트리머 승 / 상대 승
 
-  return { teamAct, teamPersonal, teamClose, gameStart, sideSwap, answerAsk, linkAsk, linkFate, fateSubmit, fatePick, fateRandom, linkPick, linkBan, linkArrow, arrowPick, arrowRandom, banSet, banRandom, banRemove, personal, standPick, setup, setSettings, setOverlay, reset, queueJoin, queueLeave, queueClear, next, winner, cancelMatch, choose, voteClose, voteExtend, voteTimer, chat, gm, view, overlayView, vsView, raw: () => ST, engine: () => E, save };
+  return { teamAct, teamPersonal, teamClose, gameStart, sideSwap, answerAsk, linkAsk, linkFate, fateSubmit, fatePick, fateRandom, linkPick, linkBan, linkArrow, arrowPick, arrowRandom, arrowFinish, banSet, banRandom, banRemove, personal, standPick, setup, setSettings, setOverlay, reset, queueJoin, queueLeave, queueClear, next, winner, cancelMatch, choose, voteClose, voteExtend, voteTimer, chat, gm, view, overlayView, vsView, raw: () => ST, engine: () => E, save };
 }
 
 module.exports = { createStream, PRESETS, CTL_KO };

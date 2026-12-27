@@ -16,12 +16,15 @@
           : `<span${f.warn ? ' style="color:#ffb454"' : ''}>${esc(f.f)} ${f.w}×${f.h}${f.w === f.want[0] && f.h === f.want[1] ? '' : ` → 권장 ${f.want[0]}×${f.want[1]}`}${f.warn ? ' ⚠ 비율이 많이 달라 늘어나 보여요' : ''}</span>`).join('<br>');
     };
     sel.onchange = async () => { const r = await call(actUrl, { type: 'boardSkin', id: sel.value }); if (!r.ok) alert(r.error || '바꾸지 못했어요'); info(); };
+    const an = el.querySelector('.sp-anim'); an.value = d.anim || 'slide';
+    an.onchange = async () => { const r = await call(actUrl, { type: 'boardAnim', anim: an.value }); if (!r.ok) alert(r.error || '바꾸지 못했어요'); };
     info();
   }
   function mount(el, actUrl) {
     if (!el) return;
-    el.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="white-space:nowrap">📊 게임 중 점수판 스킨</b><select style="min-width:220px"></select><button type="button" class="sp-re" title="스킨 폴더 다시 읽기">🔄</button></div><div class="sp-info" style="font-size:12px;opacity:.8;margin-top:6px;line-height:1.6"></div>`;
+    el.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="white-space:nowrap">📊 게임 중 점수판 스킨</b><select style="min-width:220px"></select><button type="button" class="sp-re" title="스킨 폴더 다시 읽기">🔄</button></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px"><span style="white-space:nowrap">등장</span><select class="sp-anim"><option value="slide">양옆에서 (기본)</option><option value="drop">위에서</option><option value="none">없음</option></select><button type="button" class="sp-play" title="게임 중 화면이 떠 있을 때 점수판 등장을 한 번 다시 재생">▶ 미리보기</button><span style="font-size:12px;opacity:.7">게임 중 화면에서 보여요</span></div><div class="sp-info" style="font-size:12px;opacity:.8;margin-top:6px;line-height:1.6"></div>`;
     el.querySelector('.sp-re').onclick = () => load(el, actUrl);
+    el.querySelector('.sp-play').onclick = async () => { const r = await call(actUrl, { type: 'boardReplay' }); if (!r.ok) alert(r.error || '재생하지 못했어요'); };
     load(el, actUrl);
   }
   window.SkinPicker = { mount };

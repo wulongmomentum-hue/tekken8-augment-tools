@@ -134,6 +134,7 @@ function def(name, fn) { const module = { exports: {} }; fn(module, module.expor
 def('engine', function (module, exports, require) {
 __ENGINE__
 });
+__PICKS__
 def('party', function (module, exports, require) {
 __PARTY__
 });
@@ -300,7 +301,7 @@ function renderGame() {
   // 지금 경기
   if (c && P.status === 'playing') {
     const revealed = c.status === 'revealed', asks = c.askList || [];
-    const canWin = revealed && !c.standPending && !asks.length;
+    const canWin = revealed && !asks.length;
     const gmSide = s => `<div class="box"><b>${esc(c[s].name)}의 카드로</b><br>
       <button data-a="gm" data-g="sphinx" data-side="${s}" title="상대가 틀림 → 상대 증강 제거">스핑크스 성공</button><button data-a="gm" data-g="goldSunNullify" data-side="${s}">금태양: 무효</button><button data-a="gm" data-g="goldSunSteal" data-side="${s}">금태양: 빼앗기</button><button data-a="gm" data-g="mimic" data-side="${s}">모방</button><button data-a="gm" data-g="nullify" data-side="${s}">무효</button><button data-a="gm" data-g="restore" data-side="${s}">원래대로</button><button data-a="coin" data-side="${s}">🪙 동전</button></div>`;
     parts.push(`<div class="panel" style="margin-top:12px">
@@ -309,7 +310,7 @@ function renderGame() {
         <button class="red" data-a="winner" data-side="p1" ${canWin ? '' : 'disabled'}>🏆 ${esc(c.p1.name)} 승리</button>
         <div class="mid">${c.status === 'waiting' ? `<button class="go" data-a="reveal" ${c.blockers.length ? 'disabled' : ''}>증강 공개!</button>${c.blockers.length ? '<button class="ghost" data-a="force" title="아직 고르지 않은 사람은 자동으로 골라 주고 공개해요">강제 공개</button>' : ''}` : ''}
           ${revealed ? (c.ingame ? '<button data-a="gameBack">↩ VS 화면으로</button>' : `<button data-a="gameStart" ${asks.length ? 'disabled' : ''} title="VS 화면을 게임 중 화면(작은 증강 띠 + 점수판)으로 바꿔요">🎮 게임 시작</button>`) : ''}
-          ${c.standPending ? '<button data-a="standRandom">🧍 스탠드 술사 랜덤 지목</button>' : ''}</div>
+          ${c.coinWinner ? `<button data-a="coinFinish" data-side="${c.coinWinner}">🪙 ${esc(c[c.coinWinner].name)} 승리로 결과 보내기</button>` : ''}</div>
         <button class="blue" data-a="winner" data-side="p2" ${canWin ? '' : 'disabled'}>🏆 ${esc(c.p2.name)} 승리</button>
       </div>
       ${revealed && !duel ? `<div class="row" style="margin-top:10px"><span class="sub">📊 점수판</span> ${esc(c.p1.name)} <button class="mini" data-a="score" data-side="p1" data-d="-1">−</button><button class="mini" data-a="score" data-side="p1" data-d="1">+</button> <b>${c.score.p1} : ${c.score.p2}</b> <button class="mini" data-a="score" data-side="p2" data-d="-1">−</button><button class="mini" data-a="score" data-side="p2" data-d="1">+</button> ${esc(c.p2.name)} <span class="sub">(점수가 오르면 도박사 · 모쿠진 · 운명의 장난 캐릭터를 다시 뽑아요)</span></div>` : ''}
@@ -345,7 +346,7 @@ app.addEventListener('click', e => {
     sideSwap: () => run(() => party.sideSwap()),
     score: () => run(() => party.boardScore(d.side, Number(d.d))),
     skipAsks: () => run(() => party.skipAsks()),
-    standRandom: () => run(() => party.standRandom()),
+coinFinish: () => run(() => party.winner(d.side, { whole: true })),
     gm: () => run(() => party.gm(d.g, d.side || null, d.arg ? Number(d.arg) : undefined)),
     coin: () => { const call = prompt('동전의 어느 면을 골랐나요? (앞 / 뒤)', '앞'); if (call === null) return; if (!['앞', '뒤'].includes(call.trim())) return toast('앞 또는 뒤로 입력하세요'); run(() => party.gm('coin', d.side, call.trim())); },
     replay: () => run(() => party.setOverlay({ replay: true })),

@@ -53,6 +53,8 @@ function partyView(peek) {
 }
 const partyOps = {
   boardSkin({ id }) { skins.select(id); },   // 게임 중 점수판 스킨 고르기
+  boardAnim({ anim }) { skins.setAnim(anim); },   // 점수판 등장 애니메이션
+  boardReplay() { skins.replay(); },   // [▶ 미리보기]
   async open(p) {
     const ch = String(p.channelId || '').trim();
     if (!/^\d{15,21}$/.test(ch)) throw new Error('파티를 올릴 디스코드 채널 ID를 넣어 주세요.');
@@ -61,7 +63,7 @@ const partyOps = {
     if (g.error) throw new Error(g.error);
     if (g.guildId && g.guildId !== bot.publicConfig().guildId) throw new Error(`이 채널은 설정한 서버(${bot.publicConfig().guildId || '미설정'})가 아니라 다른 서버(${g.guildId})에 있어요. 아래 "디스코드 연결"의 서버 ID를 ${g.guildId} 로 바꾸고 저장한 뒤 다시 열어 주세요.`);
     bot.setConfig({ partyChannelId: ch });
-    party.open({ title: p.title, channelId: ch, maxPlayers: p.maxPlayers, initialChoices: p.initialChoices, bestOf: p.bestOf !== undefined ? p.bestOf : 3, loserPick: p.loserPick !== false, thirdPlace: !!p.thirdPlace });
+    party.open({ title: p.title, channelId: ch, maxPlayers: p.maxPlayers, initialChoices: p.initialChoices, bestOf: p.bestOf !== undefined ? p.bestOf : 3, finalBestOf: p.finalBestOf !== undefined ? p.finalBestOf : 5, loserPick: p.loserPick !== false, thirdPlace: !!p.thirdPlace });
   },
   end() { closingBoards.push(party.end()); },
   kick({ uid }) { party.kick(uid); },
@@ -72,14 +74,13 @@ const partyOps = {
   loserAuto() { party.loserAuto(); },
   setLoserPick({ on }) { party.setLoserPick(on); },
   setThirdPlace({ on }) { party.setThirdPlace(on); },
-  setBestOf({ n }) { party.setBestOf(n); },
+  setBestOf({ n }) { party.setBestOf(n); }, setFinalBestOf({ n }) { party.setFinalBestOf(n); },
   undo() { party.undo(); },
   reveal({ force }) { party.reveal({ force }); },
   gm({ action, side, arg }) { party.gm(action, side, arg); },
   ask({ id, value }) { party.answerAsk(id, value); },
   skipAsks() { party.skipAsks(); },
   gameStart({ on }) { party.gameStart(on !== false); }, sideSwap() { party.sideSwap(); }, boardScore({ side, d }) { party.boardScore(side, d); }, boardReset() { party.boardReset(); },
-  standRandom() { party.standRandom(); },
   setOverlay(p) { party.setOverlay(p); },
   repost() { const P = party.raw(); if (!P) throw new Error('열려 있는 파티가 없습니다.'); if (P.board.messageId) closingBoards.push({ channelId: P.channelId, messageId: P.board.messageId, delete: true }); P.board = { messageId: null, hash: null }; party.changed(); },
 };
@@ -135,10 +136,10 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
   if (!isLocal(req)) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('이 PC에서만 열 수 있습니다.'); }
   try {
-    if (Pn === '/api/party/overlay') { const rev = Number(url.searchParams.get('rev')); return waitFor(req, () => partyRev !== rev, () => json(res, 200, { ...party.overlayView(), rev: partyRev, boardSkin: skins.current() })); }
+    if (Pn === '/api/party/overlay') { const rev = Number(url.searchParams.get('rev')); return waitFor(req, () => partyRev !== rev, () => json(res, 200, { ...party.overlayView(), rev: partyRev, ...skins.view() })); }
     if (Pn.startsWith('/api/')) {
       if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '이 PC의 방장 화면에서만 가능합니다.' });
-      if (Pn === '/api/skins') return json(res, 200, { ok: true, current: skins.current(), list: skins.list() });   // 게임 중 점수판 스킨 목록
+      if (Pn === '/api/skins') return json(res, 200, { ok: true, current: skins.current(), anim: skins.anim(), list: skins.list() });   // 게임 중 점수판 스킨 목록
       if (Pn === '/api/party/poll') { const rev = Number(url.searchParams.get('rev')), peek = url.searchParams.get('peek') === '1'; return waitFor(req, () => partyRev !== rev, () => json(res, 200, partyView(peek))); }
       if (Pn === '/api/party/action' && req.method === 'POST') {
         const { type, ...p } = await readBody(req);
@@ -162,7 +163,7 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-const bot = createBot({ root: ROOT, changed: partyTouch, onParty: (id, user) => PD.onButton(id, user), partySync });
+const bot = createBot({ root: ROOT, changed: partyTouch, onParty: (id, user, x) => PD.onButton(id, user, x), partySync });
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log('\n  철권8 증강 능력 대전 · 파티 모드 실행 중');

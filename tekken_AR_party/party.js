@@ -6,28 +6,35 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const { createEngine, defaultState, normName } = require('./engine');
+const { createPicks } = require('./picks');
 
 const MIN = 2, MAX = 16;
 const rid = () => crypto.randomBytes(4).toString('hex');
 const roundName = (r, total) => { const left = 2 ** (total - r); return left === 2 ? '결승' : left === 4 ? '4강' : `${left}강`; };
 
-// 파티 모드에서만 바뀌는 카드 (docs/adr/0007) — 주최자 대신 참가자 중 한 명이 플레이
-const PARTY_CARD_OVERRIDES = {
-  'stand-user': {
-    effect: '이번 대진에서 나 대신 내가 지목한 파티 참가자 한 명이 플레이함',
-    memo: '파티 모드 전용 효과. 공개될 때 이번 경기 두 사람을 뺀 참가자 중에서 지목. 지목된 사람이 자기 계정으로 대전하고 캐릭터도 직접 고름. 다른 증강 효과는 그대로 적용. 두 명뿐인 파티면 효과 없음. 파티에 단 1장, 모방으로 복사 불가',
-  },
-};
-const partyDeck = deck => ({ ...deck, cards: deck.cards.map(c => PARTY_CARD_OVERRIDES[c.id] ? { ...c, ...PARTY_CARD_OVERRIDES[c.id] } : c) });
-
-function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
-  const deck = partyDeck(baseDeck);
+function createParty({ deck, chars, file, onChange, rng }) {
   const R = rng || { int: n => crypto.randomInt(n) };
   let P = null, E = null, saveT = null;
   try { P = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
   if (P) E = mkEngine();
 
-  function mkEngine() { return createEngine({ deck, chars, state: P.eng, rng: R }); }
+  // 공개 후 입력: 캐릭터 밴 · 운명 지정 · 운명의 화살 · 스탠드 술사는 대회 프로그램과 같은 picks.js (docs/adr/0014)
+  const HOST = '주최자';
+  const picks = createPicks({ E: () => E, chars, players: () => E.S.players, onToss: () => { P.ingame = null; },   // 동전은 VS 화면에서 보임
+    standOptions: m => [HOST, ...P.members.filter(x => x.pid && x.pid !== m.p1 && x.pid !== m.p2).map(x => x.name)] });
+  const allAsks = m => (m && m.status === 'revealed' ? picks.merge(m) : []);
+  // 새로 열린 입력은 그 사람을 채널에서 한 번 부름
+  function askCheck(m) {
+    if (m.status !== 'revealed') return;
+    picks.check(m); P.askTold = P.askTold || {};
+    for (const a of allAsks(m)) { const k = `${m.id}:${m.revealedAt}:${a.id}`; if (!P.askTold[k]) { P.askTold[k] = 1; feed('ask', { matchId: m.id, side: a.side, kind: a.kind, title: a.title }); } }
+  }
+  function putAsk(m, a, value, how) {
+    if (picks.owns(a.id)) picks.answer(m, a.id, value, value === '__random' ? '랜덤' : how); else E.answerAsk(m.id, a.id, value, how);
+    if (a.kind === 'stand') feed('stand', { matchId: m.id, side: a.holder });
+  }
+
+  function mkEngine() { return createEngine({ deck, chars, state: P.eng, rng: R, hostBans: true, hostOpen: m => picks.list(m) }); }
   function save() {
     clearTimeout(saveT);
     saveT = setTimeout(() => { if (P) fs.writeFile(file, JSON.stringify(P), () => {}); else fs.unlink(file, () => {}); }, 200);
@@ -41,7 +48,7 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
   const feed = (type, data = {}) => { P.feed.push({ id: rid(), type, data, t: Date.now(), sent: false }); if (P.feed.length > 200) P.feed.splice(0, P.feed.length - 200); };
 
   // ---------------- 파티 열기 / 닫기 (방장) ----------------
-  function open({ title, channelId, maxPlayers, initialChoices, bestOf, loserPick, thirdPlace } = {}) {
+  function open({ title, channelId, maxPlayers, initialChoices, bestOf, finalBestOf, loserPick, thirdPlace } = {}) {
     if (P && P.status !== 'done') throw new Error('이미 진행 중인 파티가 있습니다. 먼저 종료하세요.');
     const eng = defaultState();
     eng.tournament = String(title || '').trim().slice(0, 60) || '증강 능력 대전 파티';
@@ -52,7 +59,7 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
       members: [], bracket: null, champion: null, eng, feed: [], board: { messageId: null, hash: null },
       overlay: { mode: 'match', showEffect: true, sound: true, volume: 0.7, anim: 'clash', replayAt: 0 },
       createdAt: Date.now(), startedAt: null, endedAt: null, rev: 1,
-      bestOf: [1, 3, 5].includes(Number(bestOf)) ? Number(bestOf) : 1, series: {}, loserPick: loserPick !== false, thirdPlace: !!thirdPlace,   // thirdPlace: 3·4위전 (ADR 0011)   // loserPick: 판에서 진 쪽이 유지 / 새 카드 고르기   // 대진마다 몇 판 승부 (1 = 단판, 3 = 3판 2선승, 5 = 5판 3선승) · ADR 0009
+      bestOf: [1, 3, 5].includes(Number(bestOf)) ? Number(bestOf) : 1, finalBestOf: [1, 3, 5].includes(Number(finalBestOf)) ? Number(finalBestOf) : 0, series: {}, loserPick: loserPick !== false, thirdPlace: !!thirdPlace,   // thirdPlace: 3·4위전 (ADR 0011)   // loserPick: 판에서 진 쪽이 유지 / 새 카드 고르기   // 대진마다 몇 판 승부 (1 = 단판, 3 = 3판 2선승, 5 = 5판 3선승) · ADR 0009
     };
     E = mkEngine();
     E.log(`파티 열림: ${P.title}`);
@@ -155,7 +162,7 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
       if (m && m.status === 'waiting') for (const id of [m.p1, m.p2]) { const p = E.S.players[id]; if (p && !p.card && !p.pending) E.redraw(p.id, { discardOld: false, how: '3·4위전 새 카드 (카드가 없어서)' }); } }
     const cur = current();
     E.S.featured = cur ? cur.s.mid : null;
-    if (cur) { const m = E.S.matches[cur.s.mid]; if (m && E.canReveal(m)) E.reveal(m.id); if (m) standUser(m); }
+    if (cur) { const m = E.S.matches[cur.s.mid]; if (m && E.canReveal(m)) E.reveal(m.id); if (m) askCheck(m); }
     // 엔진 알림 중 공개·결과는 채널에 올림
     for (const a of E.S.announce.filter(x => !x.sent)) {
       a.sent = true;
@@ -165,64 +172,38 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
     const fin = P.bracket.rounds[P.bracket.total - 1][0];
     if (fin.w) { P.status = 'done'; P.champion = fin.w; P.endedAt = Date.now(); E.log(`우승: ${nameOf(fin.w)}`); feed('champion', { uid: fin.w }); }
   }
-  // 스탠드 술사(파티판): 공개되면 카드 주인이 대신 플레이할 사람을 지목 (금태양으로 넘어가면 넘겨받은 쪽이 지목)
-  function standUser(m) {
-    if (m.status !== 'revealed' || !m.eff) return;
-    for (const side of ['p1', 'p2']) {
-      const key = `stand_${side}`;
-      if (m.eff[side] !== 'stand-user' || m.extras[key]) continue;
-      const pool = P.members.filter(x => x.pid && x.pid !== m.p1 && x.pid !== m.p2);
-      const holder = E.S.players[m[side]].name;
-      if (!pool.length) { m.extras[key] = { name: null, t: Date.now() }; m.notes.push(`스탠드 술사: 대신 플레이할 사람이 없어 효과 없음 (${holder})`); continue; }
-      m.extras[key] = { pending: true, options: pool.map(x => x.uid), t: Date.now() };
-      m.notes.push(`스탠드 술사: ${holder}이(가) 대신할 사람을 지목하는 중`);
-    }
-  }
-  const standPending = m => m && m.extras ? ['p1', 'p2'].filter(s => m.extras[`stand_${s}`] && m.extras[`stand_${s}`].pending) : [];
-  function setStand(m, side, uid, how) {
-    const x = m.extras[`stand_${side}`];
-    if (!x || !x.pending) throw new Error('지목할 것이 없어요.');
-    if (!x.options.includes(String(uid))) throw new Error('지목할 수 없는 사람이에요.');
-    const holder = E.S.players[m[side]].name, name = nameOf(uid);
-    m.extras[`stand_${side}`] = { name, uid: String(uid), t: Date.now() };
-    m.notes.push(`스탠드 술사: ${holder} 대신 ${name}이(가) 플레이${how ? ` (${how})` : ''}`);
-    E.log(`[${m.round}] 스탠드 술사 → ${holder} 대신 ${name}${how ? ` (${how})` : ''}`);
-    feed('stand', { matchId: m.id, side });
-  }
-  // 방장: 주인이 오래 고르지 못할 때 랜덤으로 지목
-  function standRandom() {
-    const { m } = curMatch(); const sides = standPending(m);
-    if (!sides.length) throw new Error('지목을 기다리는 스탠드 술사가 없습니다.');
-    for (const s of sides) { const o = m.extras[`stand_${s}`].options; setStand(m, s, o[R.int(o.length)], '방장이 랜덤 지목'); }
-    tick(); changed();
-  }
   function curMatch() { need(); const c = current(); if (!c) throw new Error('진행 중인 경기가 없습니다.'); return { c, m: E.S.matches[c.s.mid] }; }
 
   // ---------------- 경기 진행 (방장) ----------------
   // N판 승부: 판마다 점수를 쌓고, 먼저 필요한 승수에 닿으면 대진 승리. 도박사는 이긴 판을 2승으로 침 (치지직 미니 토너먼트와 같은 규칙)
-  const bestOf = () => (P && P.bestOf) || 1, needWins = () => Math.ceil(bestOf() / 2);
+  const bestOf = m => (P && ((P.finalBestOf && m && m.round === '결승') ? P.finalBestOf : P.bestOf)) || 1, needWins = m => Math.ceil(bestOf(m) / 2);   // 결승만 다르게 할 수 있음 (finalBestOf 0 = 같음)
   const seriesOf = m => { P.series = P.series || {}; return P.series[m.id] || (P.series[m.id] = { p1: 0, p2: 0, games: [] }); };
-  function seriesView(m) { if (!m || bestOf() === 1) return null; const s = (P.series || {})[m.id] || { p1: 0, p2: 0, games: [] }; return { p1: s.p1, p2: s.p2, game: s.games.length + 1, need: needWins(), bestOf: bestOf() }; }
+  function seriesView(m) { if (!m || bestOf(m) === 1) return null; const s = (P.series || {})[m.id] || { p1: 0, p2: 0, games: [] }; return { p1: s.p1, p2: s.p2, game: s.games.length + 1, need: needWins(m), bestOf: bestOf(m) }; }
   function setBestOf(n) {
     need(); n = Number(n); if (![1, 3, 5].includes(n)) throw new Error('몇 판 승부는 1 · 3 · 5 중에서 골라 주세요.');
-    const c = P.status === 'playing' && current(), m = c && E.S.matches[c.s.mid], s = m && (P.series || {})[m.id];
+    const c = P.status === 'playing' && current(), m = c && E.S.matches[c.s.mid], s = m && !(P.finalBestOf && m.round === '결승') && (P.series || {})[m.id];
     if (s && (s.p1 >= Math.ceil(n / 2) || s.p2 >= Math.ceil(n / 2))) throw new Error('지금 경기 점수가 이미 그 승수에 닿아 있어요. 판 결과를 되돌린 뒤 바꿔 주세요.');
     P.bestOf = n; E.log(`대진 방식: ${n === 1 ? '단판' : `${n}판 ${Math.ceil(n / 2)}선승`}`); changed();
+  }
+  function setFinalBestOf(n) {
+    need(); n = Number(n); if (![0, 1, 3, 5].includes(n)) throw new Error('결승 판 수는 1 · 3 · 5 중에서 골라 주세요.');
+    const c = P.status === 'playing' && current(), m = c && E.S.matches[c.s.mid], s = m && m.round === '결승' && (P.series || {})[m.id], w = Math.ceil((n || P.bestOf) / 2);
+    if (s && (s.p1 >= w || s.p2 >= w)) throw new Error('결승 점수가 이미 그 승수에 닿아 있어요. 판 결과를 되돌린 뒤 바꿔 주세요.');
+    P.finalBestOf = n; E.log(`결승: ${n ? `${n}판 ${Math.ceil(n / 2)}선승` : '다른 대진과 같음'}`); changed();
   }
   function winner(side, opt = {}) {
     need(); if (P.status !== 'playing') throw new Error('게임 중이 아닙니다.');
     const { c, m } = curMatch();
-    if (standPending(m).length) throw new Error('스탠드 술사 주인이 아직 대신할 사람을 지목하지 않았어요. 기다리거나 "랜덤 지목"을 누르세요.');
     if (!['p1', 'p2'].includes(side)) throw new Error('승자를 고르세요.');
+    { const a = allAsks(m)[0]; if (a) throw new Error(`공개 후 입력이 남아 있어요: ${a.who} — ${a.title}`); }
     { const lp = [m.p1, m.p2].map(id => E.S.players[id]).find(p => p.pending && p.pending.type === 'loserPick'); if (lp) throw new Error(`${lp.name} 님의 패배 후 선택을 먼저 마쳐 주세요 (안 되면 "자동 유지").`); }
-    if (!opt.whole && needWins() > 1) {
+    if (!opt.whole && needWins(m) > 1) {
       if (m.status !== 'revealed') throw new Error('아직 공개 전이에요.');
-      if (E.pendingAsks(m.id).length) throw new Error('공개 후 입력이 남아 있어요. 먼저 마쳐 주세요.');
       const s = seriesOf(m), pts = m.eff && m.eff[side] === 'gambler' ? 2 : 1;
       s[side] += pts; s.games.push({ side, pts });
       E.log(`${s.games.length}판: ${E.S.players[m[side]].name} 승리${pts > 1 ? ' (🎲 도박사 2승)' : ''} — ${E.S.players[m.p1].name} ${s.p1} : ${s.p2} ${E.S.players[m.p2].name}`);
-      s.closer = s[side] >= needWins();   // 이 판으로 대진이 끝남 (결과 취소 때 이 판도 되돌림)
-      if (s[side] < needWins()) {
+      s.closer = s[side] >= needWins(m);   // 이 판으로 대진이 끝남 (결과 취소 때 이 판도 되돌림)
+      if (s[side] < needWins(m)) {
         P.ingame = null; E.rerollRandomChar(m.id, `${s.games.length + 1}판째`);   // 운명의 장난은 판마다 새 캐릭터
         if (P.loserPick !== false) { const ls = side === 'p1' ? 'p2' : 'p1'; try { if (E.offerLoserPick(m.id, ls)) feed('loserPick', { matchId: m.id, side: ls }); } catch (e) { E.log(`패배 후 선택을 열지 못함: ${e.message}`); } }
         changed(); return;
@@ -274,16 +255,16 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
   }
   function reveal({ force } = {}) { const { m } = curMatch(); E.reveal(m.id, { force: !!force }); tick(); changed(); }
   // 공개 후 입력 (봉인술 기술명 · 거울 캐릭터 · 금태양 · 스핑크스 · 해제) — 주최자가 참가자 말을 듣고 대신 입력
-  function answerAsk(id, value) { const { m } = curMatch(); const a = E.pendingAsks(m.id).find(x => x.id === id); if (!a) throw new Error('이미 정해졌어요.'); E.answerAsk(m.id, id, value, a.who); tick(); changed(); }
+  function answerAsk(id, value) { const { m } = curMatch(); const a = allAsks(m).find(x => x.id === id); if (!a) throw new Error('이미 정해졌어요.'); putAsk(m, a, value, '방장이 대신 입력'); tick(); changed(); }
   // 게임 시작(경기 중 화면) · 좌우 바꾸기 · 점수판 점수 — 화면 공유/OBS의 VS 화면(overlay-vs.html)용
   const ingameNow = () => { const c = P && current(), m = c && E.S.matches[c.s.mid]; return !!(m && P.ingame === m.id && m.status === 'revealed'); };
-  function gameStart(on) { const { m } = curMatch(); if (on && m.status !== 'revealed') throw new Error('증강이 공개된 뒤에 시작할 수 있어요.'); if (on && E.pendingAsks(m.id).length) throw new Error('공개 후 입력을 먼저 마쳐 주세요.'); P.ingame = on ? m.id : null; changed(); }
+  function gameStart(on) { const { m } = curMatch(); if (on && m.status !== 'revealed') throw new Error('증강이 공개된 뒤에 시작할 수 있어요.'); if (on && allAsks(m).length) throw new Error('공개 후 입력을 먼저 마쳐 주세요.'); P.ingame = on ? m.id : null; changed(); }
   function sideSwap() { need(); P.sideSwap = !P.sideSwap; changed(); }
-  function boardScore(side, d) { const { m } = curMatch(); if (needWins() > 1) throw new Error('판 승부에서는 🏆 판 승리 버튼으로 점수가 올라가요.'); if (!['p1', 'p2'].includes(side)) throw new Error('잘못된 요청'); if (!P.score || P.score.mid !== m.id) P.score = { mid: m.id, p1: 0, p2: 0 }; P.score[side] = Math.max(0, Math.min(99, P.score[side] + (Number(d) < 0 ? -1 : 1))); if (Number(d) > 0) E.rerollRandomChar(m.id, `점수 ${P.score.p1}:${P.score.p2}`); changed(); }   // 점수가 오르면 운명의 장난 다시 뽑기
+  function boardScore(side, d) { const { m } = curMatch(); if (needWins(m) > 1) throw new Error('판 승부에서는 🏆 판 승리 버튼으로 점수가 올라가요.'); if (!['p1', 'p2'].includes(side)) throw new Error('잘못된 요청'); if (!P.score || P.score.mid !== m.id) P.score = { mid: m.id, p1: 0, p2: 0 }; P.score[side] = Math.max(0, Math.min(99, P.score[side] + (Number(d) < 0 ? -1 : 1))); if (Number(d) > 0) E.rerollRandomChar(m.id, `점수 ${P.score.p1}:${P.score.p2}`); changed(); }   // 점수가 오르면 운명의 장난 다시 뽑기
   function boardReset() { const { m } = curMatch(); P.score = { mid: m.id, p1: 0, p2: 0 }; changed(); }
-  const scoreOf = m => { if (m && bestOf() > 1) { const s = (P.series || {})[m.id]; return s ? { p1: s.p1, p2: s.p2 } : { p1: 0, p2: 0 }; } return P && P.score && m && P.score.mid === m.id ? P.score : { p1: 0, p2: 0 }; };
-  function skipAsks() { const { m } = curMatch(); E.skipAsks(m.id, '주최자: 공개 후 입력을 건너뜀'); tick(); changed(); }
-  function gm(action, side, arg) { const { m } = curMatch(); E.gmAction(m.id, action, side || null, arg); tick(); changed(); }
+  const scoreOf = m => { if (m && bestOf(m) > 1) { const s = (P.series || {})[m.id]; return s ? { p1: s.p1, p2: s.p2 } : { p1: 0, p2: 0 }; } return P && P.score && m && P.score.mid === m.id ? P.score : { p1: 0, p2: 0 }; };
+  function skipAsks() { const { m } = curMatch(); picks.skip(m); E.skipAsks(m.id, '주최자: 공개 후 입력을 건너뜀'); tick(); changed(); }
+  function gm(action, side, arg) { const { m } = curMatch(); E.gmAction(m.id, action, side || null, arg); if (action === 'coin') P.ingame = null; tick(); changed(); }
   function setOverlay(p = {}) {
     need(); const o = { ...P.overlay };
     if (p.mode) { if (!['match', 'hidden'].includes(p.mode)) throw new Error('표시 모드 오류'); o.mode = p.mode; }
@@ -308,11 +289,10 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
       if (m.eff[side] !== 'throw-immune') throw new Error('잡기 면역 카드가 있을 때만 굴릴 수 있어요.');
       E.gmAction(m.id, 'dice', side, 5);
     },
-    stand: (pid, arg) => {
-      const m = E.activeMatchOf(pid); if (!m || m.status !== 'revealed') throw new Error('공개된 경기가 없어요.');
-      const side = m.p1 === pid ? 'p1' : 'p2';
-      if (!standPending(m).includes(side)) throw new Error('이미 지목했거나 지목할 것이 없어요.');
-      setStand(m, side, arg);
+    ask: (pid, { id, value }) => {
+      const m = E.activeMatchOf(pid), a = m && allAsks(m).find(x => x.id === id);
+      if (!a || m[a.side] !== pid || value === '__random' || E.S.featured !== m.id) throw new Error('이미 정해졌거나 지금 입력할 차례가 아니에요.');
+      putAsk(m, a, value, '본인 입력');
     },
   };
   function act(uid, op, arg) {
@@ -345,7 +325,7 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
     if (m) {
       const v = E.matchView(m, p.id), mine = m.p1 === p.id ? 'p1' : 'p2', op = mine === 'p1' ? 'p2' : 'p1';
       const isCur = E.S.featured === m.id;
-      match = { id: m.id, round: m.round, status: m.status, current: isCur, side: mine, opponent: v[op].name, mine: v[mine].card, theirs: v[op].card, extras: m.extras || {}, notes: v.notes,
+      match = { id: m.id, round: m.round, status: m.status, current: isCur, side: mine, opponent: v[op].name, mine: v[mine].card, theirs: v[op].card, dlc: v.dlc, extras: m.extras || {}, notes: v.notes,
         canDice: m.status === 'revealed' && m.eff && m.eff[mine] === 'throw-immune' };
     }
     // 경기가 없으면 다음 상대가 정해지길 기다리는 중 (부전승 포함)
@@ -355,7 +335,7 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
       waitingFor = at && !at.s.w ? `${at.r === 'third' ? '3·4위전' : roundName(at.r, P.bracket.total)} 상대를 기다리는 중` : null;
     }
     let pending = P.status === 'done' ? null : pendingView(p);
-    if (!pending && m && match && standPending(m).includes(match.side)) pending = { type: 'stand', options: m.extras[`stand_${match.side}`].options.map(u => ({ uid: u, name: nameOf(u) })) };
+    if (!pending && m && match && match.current) { const a = allAsks(m).find(x => x.side === match.side); if (a) pending = { type: 'ask', ask: a }; }
     return { ...base, status: p.status, card: E.cardView(p.card), pending, match, waitingFor,
       champion: P.champion ? nameOf(P.champion) : null, isChampion: P.champion === mem.uid };
   }
@@ -365,7 +345,7 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
     const cur = current(), curM = cur ? E.S.matches[cur.s.mid] : null;
     const pl = mem => mem.pid ? E.S.players[mem.pid] : null;
     return {
-      open: true, id: P.id, title: P.title, status: P.status, channelId: P.channelId, maxPlayers: P.maxPlayers, rev: P.rev, bestOf: bestOf(), loserPick: P.loserPick !== false,
+      open: true, id: P.id, title: P.title, status: P.status, channelId: P.channelId, maxPlayers: P.maxPlayers, rev: P.rev, bestOf: P.bestOf || 1, finalBestOf: P.finalBestOf || 0, loserPick: P.loserPick !== false,
       members: P.members.map(mem => { const p = pl(mem); return { uid: mem.uid, name: mem.name, status: p ? p.status : 'lobby', pending: p && p.pending ? p.pending.type : null,
         card: p && peek ? E.cardView(p.card) : null, hasCard: !!(p && p.card) }; }),
       bracket: P.bracket ? (() => {
@@ -375,25 +355,31 @@ function createParty({ deck: baseDeck, chars, file, onChange, rng }) {
         return out;
       })() : null,
       thirdPlace: !!P.thirdPlace, third: P.bracket && P.bracket.third && P.bracket.third.w ? nameOf(P.bracket.third.w) : null,
-      current: curM ? { ...E.matchView(curM), ingame: ingameNow(), sideSwap: !!P.sideSwap, score: scoreOf(curM), series: seriesView(curM), loserPending: ((p => p ? p.name : null)([curM.p1, curM.p2].map(id => E.S.players[id]).find(x => x.pending && x.pending.type === 'loserPick'))), standPending: standPending(curM).length > 0, askList: curM.status === 'revealed' ? E.pendingAsks(curM.id) : [],
-        blockers: [...[curM.p1, curM.p2].map(id => E.S.players[id]).filter(p => p.pending).map(p => p.name), ...standPending(curM).map(s => `${E.S.players[curM[s]].name}(스탠드 술사 지목)`)] } : null,
+      current: curM ? { ...E.matchView(curM), ingame: ingameNow(), sideSwap: !!P.sideSwap, score: scoreOf(curM), series: seriesView(curM), loserPending: ((p => p ? p.name : null)([curM.p1, curM.p2].map(id => E.S.players[id]).find(x => x.pending && x.pending.type === 'loserPick'))), askList: allAsks(curM), coinWinner: picks.winnerOf(curM),
+        blockers: [...[curM.p1, curM.p2].map(id => E.S.players[id]).filter(p => p.pending).map(p => p.name), ...allAsks(curM).map(a => `${a.who}(${a.title.split(' — ')[0]})`)] } : null,
       champion: P.champion ? { name: nameOf(P.champion), card: E.cardView((E.S.players[pidOf(P.champion)] || {}).card) } : null,
       overlay: P.overlay, discard: E.S.discard.length,
       log: E.S.log.slice(-40).reverse().map(l => ({ t: l.t, text: l.text })),
     };
+  }
+  // 우승 화면: 결승 결과를 4초 보여 준 뒤 (docs/adr/0014)
+  function championView() {
+    if (P.status !== 'done' || !P.champion || P.overlay.mode === 'hidden') return null;
+    const T = P.bracket, fin = T.rounds[T.total - 1][0], m = E.S.matches[fin.mid], ru = fin.a === P.champion ? fin.b : fin.a;
+    return { name: nameOf(P.champion), card: E.cardView(m && m.eff ? m.eff[m.winner] : null), runnerUp: ru ? nameOf(ru) : null, third: T.third && T.third.w ? nameOf(T.third.w) : null, title: P.title, at: P.endedAt || 0, used: E.usedCards(pidOf(P.champion), m && m.eff ? m.eff[m.winner] : null) };
   }
   function overlayView() {
     if (!P) return { rev: 0, tournament: '', overlay: { mode: 'hidden' }, match: null };
     const cur = current();
     let m = cur ? E.S.matches[cur.s.mid] : null;
     if (!m && P.status === 'done') { const fin = P.bracket.rounds[P.bracket.total - 1][0]; m = E.S.matches[fin.mid] || null; }
-    return { rev: P.rev, tournament: P.title, overlay: P.overlay, match: m ? E.matchView(m) : null, ingame: ingameNow(), sideSwap: !!P.sideSwap, board: m ? { title: P.title, ...(({ p1, p2 }) => ({ p1, p2 }))(scoreOf(m)), sub: bestOf() > 1 ? `${bestOf()}판 ${needWins()}선승` : '' } : null, series: seriesView(m) };
+    return { rev: P.rev, tournament: P.title, overlay: P.overlay, match: m ? E.matchView(m) : null, ingame: ingameNow(), sideSwap: !!P.sideSwap, board: m ? { title: P.title, ...(({ p1, p2 }) => ({ p1, p2 }))(scoreOf(m)), sub: bestOf(m) > 1 ? `${bestOf(m)}판 ${needWins(m)}선승` : '' } : null, series: seriesView(m), champion: championView() };
   }
 
   return {
-    answerAsk, skipAsks, gameStart, sideSwap, boardScore, boardReset, setBestOf, undoGame, loserAuto, setLoserPick, setThirdPlace,
+    answerAsk, skipAsks, gameStart, sideSwap, boardScore, boardReset, setBestOf, setFinalBestOf, undoGame, loserAuto, setLoserPick, setThirdPlace,
     raw: () => P, engine: () => E, save, changed,
-    open, end, join, leave, kick, setMax, start, winner, undo, reveal, gm, standRandom, setOverlay, setChannel,
+    open, end, join, leave, kick, setMax, start, winner, undo, reveal, gm, setOverlay, setChannel,
     act, me, view, overlayView, nameOf, roundName,
   };
 }

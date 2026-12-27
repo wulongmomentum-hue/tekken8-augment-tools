@@ -9,7 +9,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { createEngine, defaultState } = require('./engine');
 const { createBans } = require('./bans');
-const { createArrow } = require('./arrow');
+const { createArrow, openPicks } = require('./arrow');
 const { createFate } = require('./fate');
 
 const SIDES = ['a', 'b'];
@@ -23,14 +23,6 @@ const KIND_KO = { initialPick: '증강 고르기', adopt: '너 입양', afterWin
 const SECRET = ['initialPick', 'adopt', 'afterWin', 'loser', 'fateSubmit'];   // 공개 전까지 상대 쪽에 숨기는 결정
 const REVEAL_KINDS = ['ban', 'fateSubmit', 'fatePick', 'arrow'];
 const rid = () => crypto.randomBytes(4).toString('hex');
-const DUEL_CARD_OVERRIDES = {
-  'stand-user': {
-    effect: '이번 대진에서 나 대신 주최자가 플레이함 (스트리머 대전에서는 내 방송 시청자 한 명이 대신 플레이)',
-    memo: '스트리머 대전 전용: 공개 후 카드 주인 스트리머가 자기 방송 시청자 중 한 명을 지목해 대신 플레이시킴. 다른 증강 효과는 그대로 적용. 단 1장, 모방으로 복사 불가',
-  },
-  arrow: { memo: '스트리머 대전: 공개되면 카드 주인 쪽(채팅 투표 또는 스트리머)이 동전 면(앞/뒤)을 고르고 바로 던짐. 결과는 5초 뒤 대진 승패로 자동 반영' },
-};
-const duelDeck = deck => ({ ...deck, cards: deck.cards.map(c => DUEL_CARD_OVERRIDES[c.id] ? { ...c, ...DUEL_CARD_OVERRIDES[c.id] } : c) });
 
 function blank() {
   const eng = defaultState();
@@ -51,8 +43,7 @@ function blank() {
   };
 }
 
-function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
-  const deck = duelDeck(baseDeck);
+function createDuel({ deck, chars, file, onChange, rng }) {
   const R = rng || { int: n => crypto.randomInt(n) };
   let D = null, E = null, saveT = null;
   try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); const b = blank(); D = { ...b, ...j, settings: { ...b.settings, ...(j.settings || {}), cheer: { ...b.settings.cheer, ...((j.settings || {}).cheer || {}) } } }; } catch { D = blank(); }
@@ -151,7 +142,7 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
   function blockers() {
     const m = match(); const out = [];
     if (SIDES.some(s => D.votes[s])) out.push('진행 중인 투표를 먼저 마감하세요.');
-    if (D.stand && D.stand.pending) out.push('스탠드 술사로 대신 플레이할 시청자를 먼저 지목하세요.');
+    if (D.stand && D.stand.pending) out.push('스탠드 술사로 대신 플레이할 사람을 먼저 정하세요.');
     if (m && arrow.pending(m).length) out.push('운명의 화살 동전 면을 먼저 골라야 해요.');
     if (m && bans.pending(m).length) out.push('캐릭터 밴을 먼저 정해 주세요.');
     if (m && fate.pending(m).length) out.push('운명 지정을 먼저 마쳐 주세요.');
@@ -199,11 +190,8 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
       const p = P(D.pid[s]); if (!p || !p.pending) continue;
       const pd = p.pending;
       if (pd.type === 'initialPick' || pd.type === 'adopt') out.push({ key: `${s}:${pd.type}:${pd.options.join(',')}`, actor: s, kind: pd.type, options: pd.options.map(id => ({ k: id, label: E.cardName(id), card: E.cardView(id) })) });
+      else if (pd.type === 'loserPick') out.push({ key: `${s}:loser:${pd.options.join(',')}`, actor: s, kind: 'loser', keep: pd.keep, options: pd.options.map(id => ({ k: id, label: id === pd.keep ? `유지 — ${E.cardName(id)}` : `새 카드 — ${E.cardName(id)}`, card: E.cardView(id) })) });
       else if (pd.type === 'afterWin') out.push({ key: `${s}:afterWin:${pd.matchId}`, actor: s, kind: 'afterWin', options: pd.options.map(o => ({ k: o, label: WIN_KO[o], card: E.cardView(o === 'keep' ? p.card : o === 'loot' ? pd.loot : pd.newCard) })) });
-    }
-    if (D.loser && !out.some(d => d.kind === 'afterWin')) {
-      const p = P(D.loser.pid), s = sideOfPid(D.loser.pid);
-      if (p) out.push({ key: `${s}:loser:${D.loser.mid}`, actor: s, kind: 'loser', options: [...(p.card ? [{ k: 'keep', label: '유지', card: E.cardView(p.card) }] : []), { k: 'redraft', label: `새로 ${D.settings.initialChoices}장에서 고르기`, card: null }] });
     }
     return out;
   }
@@ -229,18 +217,12 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
       if (d.kind === 'ban') { bans.set(m, d.holder, ks, names(m), how); notice(d.actor, d.kind, `캐릭터 밴: ${m.extras[`ban_${d.holder}`].chars.map(c => c.ko).join(', ')}`, how); }
       else if (d.kind === 'fateSubmit') { fate.submit(m, d.holder, ks, names(m), how); notice(d.actor, d.kind, '운명 지정 후보 3개 제출 완료', how); }
       else if (d.kind === 'fatePick') { fate.pick(m, d.holder, ks[0], names(m), how); const f = m.extras[`fate_${d.holder}`]; notice(d.actor, d.kind, `🎯 ${P(m[f.target]).name} 캐릭터 고정: ${f.chosen.ko}`, how); }
-      else if (d.kind === 'arrow') { arrow.choose(m, d.holder, ks[0], names(m), how); const a = m.extras[`arrow_${d.holder}`]; notice(d.actor, d.kind, `🪙 ${a.call} 선택 → ${a.result} — ${P(m[a.winner]).name} 승리`, how); }
+      else if (d.kind === 'arrow') { arrow.choose(m, d.holder, ks[0], names(m), how); tossed(m); const a = m.extras[`arrow_${d.holder}`]; notice(d.actor, d.kind, `🪙 ${a.call} 선택 → ${a.result} — ${P(m[a.winner]).name} 승리`, how); }
     } else {
       if (!d.options.some(o => o.k === k)) throw new Error('고를 수 없는 항목이에요.');
       const p = P(D.pid[d.actor]);
-      if (d.kind === 'loser') {
-        D.loser = null;
-        if (k === 'redraft') { if (p.card) { E.toDiscard(p.card, `${p.name} 새로 뽑기`); p.card = null; } offer(p.id); }
-        E.log(`${p.name}: 진 뒤 선택 → ${k === 'keep' ? '유지' : '새로 뽑기'}${how ? ` (${how})` : ''}`);
-      } else {
-        E.resolvePending(p.id, k);
-        if (how) E.log(`${p.name}: ${d.kind === 'afterWin' ? '승리 후 ' + WIN_KO[k] : E.cardName(k)} (${how})`);
-      }
+      E.resolvePending(p.id, k);
+      if (how) E.log(`${p.name}: ${d.kind === 'afterWin' ? '승리 후 ' + WIN_KO[k] : d.kind === 'loser' ? '패배 후 ' + (k === d.keep ? '유지' : E.cardName(k)) : E.cardName(k)} (${how})`);
       const label = d.options.find(o => o.k === k).label;
       notice(d.actor, d.kind, SECRET.includes(d.kind) && d.kind !== 'loser' ? null : label, how, label);
     }
@@ -318,25 +300,28 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
     if (m && D.phase === 'live') {
       // 스트리머가 직접 고르는 중인데 시간이 다 되면 모듈이 랜덤으로 정함
       if (bans.pending(m).length && bans.timer(m, names(m))) ch = true;
-      if (arrow.pending(m).length && arrow.timer(m, names(m))) ch = true;
+      if (arrow.pending(m).length && arrow.timer(m, names(m))) { tossed(m); ch = true; }
       if (fate.pending(m).length && fate.timer(m, names(m))) ch = true;
       { const n = m.notes.length; E.asksOpen(m.id); if (m.notes.length !== n) ch = true; }
-      const due = arrow.due(m); if (due && !SIDES.some(s => D.votes[s])) { applyArrow(m, due); return; }
     }
     if (ch) { afterResolve(); tick(); changed(); }
   }
   function afterResolve() {}
-  function applyArrow(m, d) {
-    arrow.markApplied(m, d.side);
+  // 동전을 던진 뒤: 게임을 하지 않으므로 남은 입력은 건너뛰고, 연출이 보이게 VS 화면으로
+  function tossed(m) {
     for (const s of bans.pending(m)) m.extras[`ban_${s}`] = { n: m.extras[`ban_${s}`].n, chars: [], how: '운명의 화살로 게임을 하지 않음' };
     if (D.stand && D.stand.pending) D.stand = { side: D.stand.side, name: null, skipped: true };
-    fate.skip(m); E.skipAsks(m.id);
+    fate.skip(m); E.skipAsks(m.id); D.ingame = null;
     for (const s of SIDES) if (D.votes[s] && REVEAL_KINDS.includes(D.votes[s].kind)) D.votes[s] = null;
-    try { winner(SK[d.winner], '운명의 화살'); } catch (e) { E.log(`운명의 화살 반영 실패: ${e.message} — 승자를 직접 넣어 주세요`); changed(); }
+  }
+  // '승리로 결과 보내기' 버튼 (두 스트리머 누구나)
+  function arrowFinish(by) {
+    const m = match(), w = arrow.winnerOf(m); if (!w) throw new Error('동전으로 정해진 승자가 없어요.');
+    tossed(m); winner(SK[w], by || '운명의 화살');
   }
 
   // ---------------- 채팅 ----------------
-  const ALIAS = { '유지': 'keep', '약탈': 'loot', '새카드': 'new', '새': 'new', '뉴': 'new', '새로': 'redraft', '새로뽑기': 'redraft', '앞': '앞', '앞면': '앞', '뒤': '뒤', '뒷면': '뒤' };
+  const ALIAS = { '유지': 'keep', '약탈': 'loot', '새카드': 'new', '새': 'new', '뉴': 'new', '앞': '앞', '앞면': '앞', '뒤': '뒤', '뒷면': '뒤' };
   function chat(s, { hash, name, msg, t, donation, amount }) {
     if (!SIDES.includes(s)) return;
     hash = String(hash || name || '?'); name = String(name || '시청자').slice(0, 20); msg = String(msg || '').trim();
@@ -354,7 +339,8 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
       if (dm) { const o = v.options[Number(dm[1]) - 1]; if (o) k = o.k; }
       else {
         const word = msg.replace(/^!\s*/, '').replace(/\s+/g, '');
-        if (ALIAS[word] && v.options.some(o => o.k === ALIAS[word])) k = ALIAS[word];
+        const w = ALIAS[word], hit = w && v.options.find(o => o.k === w || (w === 'keep' && o.label.startsWith('유지')));
+        if (hit) k = hit.k;
         else if (msg.startsWith('!') || REVEAL_KINDS.includes(v.kind)) { const o = v.options.find(x => x.label.replace(/\s+/g, '') === word); if (o) k = o.k; }   // 캐릭터 이름으로도 투표
       }
       if (k) v.votes[hash] = k;
@@ -390,17 +376,17 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
   }
   function cheerAdjust(s, pts) { addCheer(s, '스트리머', Math.round(Number(pts) || 0), '수동'); changed(); }
 
-  // ---------------- 스탠드 술사 (카드 주인 스트리머가 자기 시청자를 지목) ----------------
+  // ---------------- 스탠드 술사: 대신 플레이할 사람 (주최자 포함) · 카드 주인 스트리머가 정함 ----------------
   function standCheck() {
-    const m = match(); if (!m || m.status !== 'revealed' || !m.eff || D.stand) return;
+    const m = match(); if (!m || m.status !== 'revealed' || !m.eff || D.stand || ['p1', 'p2'].some(x => m.eff[x] === 'arrow')) return;
     for (const ps of ['p1', 'p2']) if (m.eff[ps] === 'stand-user') {
       D.stand = { side: SK[ps], pending: true, t: Date.now() };
-      m.notes.push(`스탠드 술사: ${P(m[ps]).name}이(가) 대신 플레이할 시청자를 지목하는 중`);
+      m.notes.push(`스탠드 술사: ${P(m[ps]).name}이(가) 대신 플레이할 사람을 정하는 중`);
       return;
     }
   }
   function standCandidates(s) {
-    const out = [], seen = new Set([nm('a'), nm('b')]);
+    const out = s === 'b' ? ['주최자'] : [], seen = new Set([nm('a'), nm('b')]);
     for (const c of D.chat[s].slice().reverse()) { if (!seen.has(c.name)) { seen.add(c.name); out.push(c.name); } if (out.length >= 15) break; }
     return out;
   }
@@ -408,7 +394,7 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
     if (!D.stand || !D.stand.pending) throw new Error('지목할 스탠드 술사가 없어요.');
     if (D.stand.side !== role) throw new Error('카드 주인 스트리머가 지목해요.');
     if (random) { const c = standCandidates(role); if (!c.length) throw new Error('후보가 없어요. 이름을 직접 넣어 주세요.'); name = pickRandom(c); }
-    name = String(name || '').trim().slice(0, 20); if (!name) throw new Error('대신 플레이할 시청자 이름을 넣어 주세요.');
+    name = String(name || '').trim().slice(0, 20); if (!name) throw new Error('대신 플레이할 사람 이름을 넣어 주세요.');
     D.stand = { side: role, name, t: Date.now() };
     const m = match(); m.notes.push(`스탠드 술사: ${nm(role)} 대신 ${name}이(가) 플레이${random ? ' (랜덤)' : ''}`);
     E.log(`스탠드 술사 → ${nm(role)} 대신 ${name}`);
@@ -427,12 +413,19 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
   }
   function gm(action, s, arg) {
     const m = match(); if (!m || m.status !== 'revealed') throw new Error('공개된 경기가 없어요.');
-    E.gmAction(m.id, action, s ? PS[s] : null, arg); standCheck(); tick(); changed();
+    E.gmAction(m.id, action, s ? PS[s] : null, arg); if (action === 'coin' && arrow.winnerOf(m)) { for (const x of arrow.pending(m)) delete m.extras[`arrow_${x}`]; tossed(m); } standCheck(); tick(); changed();
   }
 
   // ---------------- 자동 진행 ----------------
+  // 진 쪽 선택(유지 / 새 카드 2장)은 이긴 쪽 선택이 끝난 뒤에 엶
+  function openLoser() {
+    if (!D.loser || SIDES.some(s => P(D.pid[s]) && P(D.pid[s]).pending)) return;
+    const s = sideOfPid(D.loser.pid), pid = D.loser.pid, o = P(D.pid[other(s)]); D.loser = null;
+    if (P(pid)) E.offerSwap(pid, [o && o.card]);
+  }
   function tick(depth = 0) {
     for (let guard = 0; guard < 30; guard++) {
+      openLoser();
       let progressed = false;
       for (const s of SIDES) {
         const ds = decisionsOf(s);
@@ -457,8 +450,7 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
     if (D.phase === 'live') {
       const m = match(), n = names(m);
       standCheck();
-      const c1 = bans.check(m, n), c2 = arrow.check(m, n), c3 = fate.check(m, n);
-      if ((c1 || c2 || c3) && depth < 3) { tick(depth + 1); return; }
+      if (openPicks(m, n, { bans, fate, arrow }) && depth < 3) { tick(depth + 1); return; }
     }
     for (const a of E.S.announce) a.sent = true;
   }
@@ -499,7 +491,7 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
     return {
       rev: D.rev, role, title: D.title, sides: D.sides, ctl: D.ctl, settings: { ...D.settings, probs: D.eng.settings.probs }, phase: D.phase,
       players, score: D.score, champion: D.champion, history: D.history.slice(0, 15),
-      match: m ? { ...E.matchView(m), bans: bans.view(m), arrows: arrow.view(m), fates: fate.view(m) } : null, chars: bans.list(),
+      match: m ? { ...E.matchView(m), bans: bans.view(m), arrows: arrow.view(m), coinWinner: arrow.winnerOf(m), fates: fate.view(m) } : null, chars: bans.list(),
       decisions: ds, votes: { a: voteView(D.votes.a, 'a', role, { counts: true }), b: voteView(D.votes.b, 'b', role, { counts: true }) },
       lastVote: lastFor(role), cheer: cheerView(),
       stand: D.stand ? { side: D.stand.side, pending: !!D.stand.pending, name: D.stand.name || null, candidates: D.stand.pending && D.stand.side === role ? standCandidates(role) : [] } : null,
@@ -541,7 +533,7 @@ function createDuel({ deck: baseDeck, chars, file, onChange, rng }) {
       board: mv ? { title: D.title, p1: D.score.a, p2: D.score.b } : null };   // 게임 중 점수판 (a = p1)
   }
 
-  return { autoName, gameStart, sideSwap, answerAsk, setup, setSettings, setOverlay, setChannel, newToken, reset, next, winner, cancelMatch, choose, randomPick, voteClose, voteExtend, voteTimer, chat, useReroll, cheerAdjust, standPick, gm,
+  return { arrowFinish, autoName, gameStart, sideSwap, answerAsk, setup, setSettings, setOverlay, setChannel, newToken, reset, next, winner, cancelMatch, choose, randomPick, voteClose, voteExtend, voteTimer, chat, useReroll, cheerAdjust, standPick, gm,
     view, overlayView, vsView, token: () => D.guestToken, raw: () => D, engine: () => E, decisions, save };
 }
 

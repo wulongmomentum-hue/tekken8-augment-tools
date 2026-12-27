@@ -109,7 +109,7 @@ function createBot(ctx) {
 
   // ---------------- 버튼 (ap: 로 시작하는 파티 버튼만 처리) ----------------
   async function onInteraction(d) {
-    if (d.type !== 3) return;
+    if (d.type !== 3 && d.type !== 5) return;   // 3 = 버튼 · 목록, 5 = 입력 창 제출
     const id = (d.data && d.data.custom_id) || '';
     if (!id.startsWith('ap:')) return;
     if (d.guild_id && d.guild_id !== cfg.guildId) {   // 설정한 서버가 아닌 곳의 게시판 버튼: 조용히 무시하면 "응답하지 않았어요"만 떠서 이유를 알려 줌
@@ -119,8 +119,10 @@ function createBot(ctx) {
     }
     const u = (d.member && d.member.user) || d.user || {};
     const name = (d.member && d.member.nick) || u.global_name || u.username || '참가자';
+    const fields = {}; for (const rw of (d.data && d.data.components) || []) for (const c of rw.components || (rw.component ? [rw.component] : [])) if (c.custom_id) fields[c.custom_id] = c.value;
     let r;
-    try { r = ctx.onParty(id, { id: u.id, name }); } catch (e) { r = { mode: 'new', body: { content: '⚠ ' + e.message } }; }
+    try { r = ctx.onParty(id, { id: u.id, name }, { values: (d.data && d.data.values) || [], fields }); } catch (e) { r = { mode: 'new', body: { content: '⚠ ' + e.message } }; }
+    if (r.mode === 'modal') return void await api('POST', `/interactions/${d.id}/${d.token}/callback`, { type: 9, data: r.body });   // 9 = 입력 창 띄우기
     const type = r.mode === 'update' ? 7 : 4;   // 7 = 누른 "나만 보기" 메시지를 그 자리에서 바꿈
     await api('POST', `/interactions/${d.id}/${d.token}/callback`, { type, data: { allowed_mentions: { parse: [] }, ...r.body, ...(type === 4 ? { flags: 64 } : {}) } });
     kick();

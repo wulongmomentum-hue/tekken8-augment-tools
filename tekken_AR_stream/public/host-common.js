@@ -47,25 +47,26 @@ document.addEventListener('click', e => {
   if (d.act === 'banRandom') call(T('banRandom'), { side: d.side }, '랜덤으로 정했어요');
   if (d.act === 'banRemove' && confirm('이 밴을 풀까요? (해제 카드 등)')) call(T('banRemove'), { side: d.side, id: d.id }, '해제했어요');
 });
-// 🪙 운명의 화살 (조작 화면) — 고르는 중이면 앞/뒤 버튼, 던졌으면 결과와 자동 반영까지 남은 시간
+// 🪙 운명의 화살 (조작 화면) — 고르는 중이면 앞/뒤 버튼, 던졌으면 결과 보내기 버튼
 function arrowPanelHTML(m, tour) {
-  if (!m || !m.arrows || !m.arrows.length) return '';
+  if (!m || !((m.arrows && m.arrows.length) || m.coinWinner)) return '';
   const t = tour ? 1 : '';
-  return m.arrows.map(a => {
+  const fin = m.coinWinner ? `<div class="panel" style="border-color:var(--gold);margin-top:10px"><div class="row"><button class="go big" data-act="arrowFinish" data-tour="${t}">🪙 ${esc(m[m.coinWinner].name)} 승리로 결과 보내기</button><span class="sub">동전 연출이 끝난 뒤 누르세요</span></div></div>` : '';
+  return fin + (m.arrows || []).map(a => {
     const nm = m[a.side].name;
     if (a.pending) { const left = a.endsAt ? Math.max(0, Math.ceil((a.endsAt - Date.now()) / 1000)) : 0;
       return `<div class="panel" style="border-color:var(--gold);margin-top:10px"><div class="row" style="justify-content:space-between"><div><b>🪙 ${esc(nm)}</b>의 운명의 화살 — 동전 면을 고르는 중 <span class="sub">(시청자는 링크 페이지에서 직접 골라요 · ${left}초 지나면 랜덤)</span></div>
         <div class="row"><button class="small go" data-act="arrowPick" data-side="${a.side}" data-call="앞" data-tour="${t}">앞</button><button class="small go" data-act="arrowPick" data-side="${a.side}" data-call="뒤" data-tour="${t}">뒤</button><button class="small" data-act="arrowRandom" data-side="${a.side}" data-tour="${t}">🎲 랜덤</button></div></div>
-        <p class="sub" style="margin:6px 0 0">스핑크스·금태양 등으로 이 카드가 먼저 사라지면 동전을 던지지 않아요. 고르는 순간 바로 던지고, 5초 뒤 결과대로 승자가 들어가요.</p></div>`; }
-    const left = a.applyAt ? Math.max(0, Math.ceil((a.applyAt - Date.now()) / 1000)) : 0;
-    return `<div class="panel" style="margin-top:10px"><b>🪙 운명의 화살</b> — ${esc(nm)}: ${esc(a.call)} 선택 → 결과 <b>${esc(a.result)}</b> → <b style="color:var(--gold)">${esc(m[a.winner].name)} 대진 승리</b> ${a.applied ? '<span class="badge ok">반영됨</span>' : `<span class="badge warn">${left}초 뒤 자동 반영</span>`}</div>`;
+        <p class="sub" style="margin:6px 0 0">스핑크스·금태양 등으로 이 카드가 먼저 사라지면 동전을 던지지 않아요. 고르는 순간 바로 던지고, 결과 보내기를 눌러 승자를 확정해요.</p></div>`; }
+    if (!a.result) return '';
+    return `<div class="panel" style="margin-top:10px"><b>🪙 운명의 화살</b> — ${esc(nm)}: ${esc(a.call)} 선택 → 결과 <b>${esc(a.result)}</b> → <b style="color:var(--gold)">${esc(m[a.winner].name)} 대진 승리</b></div>`;
   }).join('');
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act^=arrow]'); if (!b) return;
   const d = b.dataset, pre = d.tour ? 'tour' : '';
   const type = pre ? pre + d.act[0].toUpperCase() + d.act.slice(1) : d.act;
-  post('/api/action', { type, side: d.side, call: d.call }).then(() => toast('동전을 던졌어요!')).catch(err => toast(err.message, true));
+  post('/api/action', { type, side: d.side, call: d.call }).then(() => toast(d.act === 'arrowFinish' ? '결과를 보냈어요' : '동전을 던졌어요!')).catch(err => toast(err.message, true));
 });
 // 🎯 운명 지정 (조작 화면) — ① 상대가 후보 3개 제출 ② 카드 주인이 1개 고름
 const fateSel = {};

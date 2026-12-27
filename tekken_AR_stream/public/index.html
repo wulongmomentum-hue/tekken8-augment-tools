@@ -79,7 +79,7 @@ function playPanel() {
     </div>
     ${m && m.notes.length ? `<div class="notes">${m.notes.map(n => `<div>${esc(n)}</div>`).join('')}</div>` : ''}
     ${teamPanelHTML()}${arrowPanelHTML(m, false)}${banPanelHTML(m, V.chars, false)}${fatePanelHTML(m, V.chars, false)}${asksPanelHTML(m, false)}
-    ${V.stand ? `<div class="panel" style="border-color:var(--gold);margin-top:12px"><div><b>🧍 스탠드 술사</b> — ${esc(sp.name)} 대신 플레이할 참여 시청자를 지목하세요 <span class="sub">(지목해야 승자를 넣을 수 있어요)</span></div>
+    ${V.stand ? `<div class="panel" style="border-color:var(--gold);margin-top:12px"><div><b>🧍 스탠드 술사</b> — ${esc(V.stand.who)} 대신 플레이할 사람을 정하세요 (주최자도 괜찮아요) <span class="sub">(정해야 승자를 넣을 수 있어요)</span></div>
       <div class="row" style="margin-top:8px">${V.stand.candidates.map(n => `<button class="small" data-act="standPick" data-n="${esc(n)}">${esc(n)}</button>`).join('') || '<span class="sub">후보가 없어요 (도전자 줄과 최근 채팅에서 찾아요)</span>'}</div>
       <div class="row" style="margin-top:8px"><input id="standName" placeholder="이름 직접 넣기"><button class="small go" data-act="standType">지목</button><button class="small" data-act="standRandom" ${V.stand.candidates.length ? '' : 'disabled'}>🎲 랜덤</button></div></div>` : ''}
     ${V.decisions.length ? `<div style="display:grid;gap:10px;margin-top:12px">${V.decisions.map(decisionHTML).join('')}</div>` : ''}
@@ -143,7 +143,7 @@ function settingsPanel() {
       <label>카드 후보 수<input type="number" id="sChoices" min="2" max="5" value="${s.initialChoices}"></label>
       <label class="chk"><input type="checkbox" id="sCounts" ${s.showCounts ? 'checked' : ''}> 오버레이에 득표 수 보이기</label>
       <label class="chk"><input type="checkbox" id="sBare" ${s.bareDigits ? 'checked' : ''}> 숫자만 쳐도 투표 (끄면 !1 처럼)</label>
-      <label class="chk"><input type="checkbox" id="sLoser" ${s.loserChoice ? 'checked' : ''}> 진 쪽도 유지/새로 뽑기 선택</label>
+      <label class="chk"><input type="checkbox" id="sLoser" ${s.loserChoice ? 'checked' : ''}> 진 쪽도 유지 / 새 카드 2장 선택</label>
       <label class="chk"><input type="checkbox" id="sOnce" ${s.oncePerViewer ? 'checked' : ''}> 도전은 한 사람당 한 번</label>
       <label class="chk"><input type="checkbox" id="sHideOpp" ${hideOpp ? 'checked' : ''}> 조작 화면에서 상대 랜덤 카드 가리기</label>
       <label>등급 확률 (실버·골드·프리즘·양날)<span class="row">${['silver', 'gold', 'prism', 'double'].map(t => `<input type="number" style="width:64px" data-prob="${t}" value="${s.probs[t]}">`).join('')}</span></label>
@@ -162,7 +162,7 @@ function render(j) {
     <div class="grid">${playPanel()}${queuePanel()}${chatPanel()}${linkPanel()}${overlayPanel()}${historyPanel()}${settingsPanel()}</div>`;
   const cb = $('#chatBox'); if (cb && keepScroll) cb.scrollTop = cb.scrollHeight;
 }
-setInterval(() => { if (V && V.match && V.match.arrows && V.match.arrows.some(a => a.pending || !a.applied)) onData(V); }, 1000);
+setInterval(() => { if (V && V.match && V.match.arrows && V.match.arrows.some(a => a.pending)) onData(V); }, 1000);
 setInterval(() => { const el = $('#vleft'); if (el && V && V.vote) el.textContent = Math.max(0, Math.ceil((V.vote.endsAt - Date.now()) / 1000)) + '초'; }, 250);
 
 document.addEventListener('click', e => {

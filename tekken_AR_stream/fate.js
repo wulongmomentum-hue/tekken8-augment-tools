@@ -6,7 +6,7 @@ const N = 3;
 const other = s => (s === 'p1' ? 'p2' : 'p1');
 
 function createFate({ chars, rng, log, stepSec }) {
-  const list = () => chars().map(c => ({ id: c.id, ko: c.ko || c.name }));
+  const list = () => chars().map(c => ({ id: c.id, ko: c.ko || c.name, dlc: !!c.dlc }));
   const byId = id => list().find(c => c.id === id);
   // target이 쓸 수 없는 캐릭터 (카드 주인 쪽 밴으로 막힌 것)
   const bannedFor = (m, holder) => { const b = m.extras[`ban_${holder}`]; return new Set(b && b.chars ? b.chars.map(c => c.id) : []); };
@@ -47,8 +47,9 @@ function createFate({ chars, rng, log, stepSec }) {
   function pick(m, side, id, names, how) {
     const f = m.extras[`fate_${side}`]; if (!f || f.stage !== 'pick') throw new Error('지금 고를 차례가 아니에요.');
     const c = f.candidates.find(x => x.id === String(id)); if (!c) throw new Error('후보 중에서 골라 주세요.');
-    m.extras[`fate_${side}`] = { stage: 'done', target: f.target, candidates: f.candidates, chosen: c, how: how || '' };
+    m.extras[`fate_${side}`] = { stage: 'done', target: f.target, candidates: f.candidates, chosen: c, submitHow: f.submitHow || '', how: how || '' };
     m.notes.push(`🎯 운명 지정: ${names[f.target]}은(는) 이번 대진 내내 ${c.ko} 사용${how ? ` (${how})` : ''}`);
+    if (c.dlc && /랜덤/.test(f.submitHow || '')) m.notes.push(`⚠ 유료(DLC) 캐릭터 ${c.ko} — ${names[f.target]} 님에게 없으면 그 게임 패배 처리`);
     const r = m.extras[`rand_${f.target}`];   // 운명 지정이 도박사의 랜덤보다 우선
     if (r && r.card === 'gambler' && !r.blocked) { r.blocked = '운명 지정'; m.extras[`rule_fateGamb_${f.target}`] = { t: Date.now(), text: '도박사: 운명 지정 효과로 캐릭터 랜덤이 발동할 수 없었습니다 (이기면 2승은 그대로)' }; m.notes.push('도박사: 운명 지정 효과로 캐릭터 랜덤이 발동할 수 없었습니다 (이기면 2승은 그대로)'); }
     log && log(`운명 지정: ${names[f.target]} → ${c.ko}${how ? ` (${how})` : ''}`);

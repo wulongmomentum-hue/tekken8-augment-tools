@@ -82,6 +82,7 @@ function duelOp(role, type, p) {
     reset: () => { need(); duel.reset(); },
     next: () => duel.next(),
     winner: () => duel.winner(p.side, A ? duel.raw().sides.a.name : duel.raw().sides.b.name),
+    arrowFinish: () => duel.arrowFinish(A ? duel.raw().sides.a.name : duel.raw().sides.b.name),
     cancel: () => { need(); duel.cancelMatch(); },
     choose: () => duel.choose(role, p.key, p.k),
     random: () => duel.randomPick(role, p.key),
@@ -217,6 +218,8 @@ process.on('exit', killTunnel);
 
 const ops = {
   boardSkin: p => skins.select(p.id),   // 게임 중 점수판 스킨 고르기
+  boardAnim: p => skins.setAnim(p.anim),   // 점수판 등장 애니메이션
+  boardReplay: () => skins.replay(),   // [▶ 미리보기]
   setup: p => stream.setup(p),
   settings: p => stream.setSettings(p),
   overlay: p => stream.setOverlay(p),
@@ -238,8 +241,8 @@ const ops = {
   banSet: p => stream.banSet(p.side, p.ids), banRandom: p => stream.banRandom(p.side), banRemove: p => stream.banRemove(p.side, p.id),
   fateSubmit: p => stream.fateSubmit(p.side, p.ids), fatePick: p => stream.fatePick(p.side, p.id), fateRandom: p => stream.fateRandom(p.side),
   tourFateSubmit: p => tour.fateSubmit(p.side, p.ids), tourFatePick: p => tour.fatePick(p.side, p.id), tourFateRandom: p => tour.fateRandom(p.side),
-  arrowPick: p => stream.arrowPick(p.side, p.call), arrowRandom: p => stream.arrowRandom(p.side),
-  tourArrowPick: p => tour.arrowPick(p.side, p.call), tourArrowRandom: p => tour.arrowRandom(p.side),
+  arrowPick: p => stream.arrowPick(p.side, p.call), arrowRandom: p => stream.arrowRandom(p.side), arrowFinish: () => stream.arrowFinish(),
+  tourArrowPick: p => tour.arrowPick(p.side, p.call), tourArrowRandom: p => tour.arrowRandom(p.side), tourArrowFinish: () => tour.arrowFinish(),
   tourBanSet: p => tour.banSet(p.side, p.ids), tourBanRandom: p => tour.banRandom(p.side), tourBanRemove: p => tour.banRemove(p.side, p.id),
   chzzkConnect: p => { const id = chzzk.start(p.channel); cfg.channel = id; saveCfg(); },
   chzzkStop: () => { chzzk.stop(); cfg.channel = ''; saveCfg(); },
@@ -260,11 +263,11 @@ const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'forwarded', 'x-re
 const viaProxy = req => PROXY_HEADERS.some(h => req.headers[h] !== undefined);
 const isLocal = req => LOOPBACK.includes(req.socket.remoteAddress) && !viaProxy(req);
 const isPrivate = a => /^(::ffff:)?(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a || '');
-const OVERLAY_FILES = ['/overlay.html', '/overlay-vs.html', '/duel-overlay.html', '/sfx.js', '/vs-fx.js', '/common.js', '/style.css', '/scoreboard.js'];   // + 점수판 스킨 그림(skins.isSkinFile). host-common.js · tour.html 은 이 PC 전용
+const OVERLAY_FILES = ['/overlay.html', '/overlay-vs.html', '/duel-overlay.html', '/sfx.js', '/vs-fx.js', '/coin-fx.js', '/champ-fx.js', '/common.js', '/style.css', '/scoreboard.js'];   // + 점수판 스킨 그림(skins.isSkinFile). host-common.js · tour.html 은 이 PC 전용
 // 터널(인터넷)로 들어온 시청자에게 열어 주는 것: 증강 선택 페이지와 그 API뿐
 const REMOTE_FILES = ['/', '/pick.html', '/team.html', '/common.js', '/asks-ui.js'];   // team.html: 1:1 시청자 팀 페이지
 // 상대 스트리머(스트리머 대전)에게 터널로 열어 주는 것: 조작 화면 · 오버레이 · VS 화면 (API는 토큰 확인)
-const DUEL_REMOTE_FILES = ['/duel.html', '/duel-overlay.html', '/overlay-vs.html', '/common.js', '/sfx.js', '/vs-fx.js', '/asks-ui.js', '/style.css', '/host.css', '/scoreboard.js'];
+const DUEL_REMOTE_FILES = ['/duel.html', '/duel-overlay.html', '/overlay-vs.html', '/common.js', '/sfx.js', '/vs-fx.js', '/coin-fx.js', '/champ-fx.js', '/asks-ui.js', '/style.css', '/host.css', '/scoreboard.js'];
 const sameOrigin = req => { if (req.headers['x-ar'] !== '1') return false; const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon' };
@@ -311,20 +314,20 @@ const server = http.createServer(async (req, res) => {
       const k = url.searchParams.get('k');
       const side = Pn === '/api/duel/overlay' ? (url.searchParams.get('side') === 'b' || k ? 'b' : 'a') : 'b';
       const okK = tokenOk(k);
-      if (Pn === '/api/duel/vs') { if (!local && !overlayOk && !okK) return json(res, 403, { ok: false, error: '링크가 바뀌었어요. 주최 스트리머에게 새 링크를 받아 주세요.' }); return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...duel.vsView(k ? 'b' : 'a'), rev, boardSkin: skins.current() })); }
+      if (Pn === '/api/duel/vs') { if (!local && !overlayOk && !okK) return json(res, 403, { ok: false, error: '링크가 바뀌었어요. 주최 스트리머에게 새 링크를 받아 주세요.' }); return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...duel.vsView(k ? 'b' : 'a'), rev, ...skins.view() })); }
       if (Pn === '/api/duel/overlay') { if (!(side === 'a' ? (local || overlayOk) : (okK || (local && !k)))) return json(res, 403, { ok: false, error: '링크가 바뀌었어요. 주최 스트리머에게 새 링크를 받아 주세요.' }); return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...duel.overlayView(side), rev, active: cfg.active })); }
       if (Pn === '/api/duel/g/poll') { if (!okK) return json(res, 403, { ok: false, error: '링크가 바뀌었어요. 주최 스트리머에게 새 링크를 받아 주세요.' }); return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...duel.view('b'), rev, chzzk: chzzkB.status(), active: cfg.active })); }
       if (Pn === '/api/duel/g/action' && req.method === 'POST') { const { k: bk, type, ...p } = await readBody(req); if (!tokenOk(bk)) throw new Error('링크가 바뀌었어요. 주최 스트리머에게 새 링크를 받아 주세요.'); duelOp('b', type, p); touch(); return json(res, 200, { ok: true }); }
       return json(res, 404, { ok: false });
     }
     if (Pn === '/api/overlay') return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...stream.overlayView(), rev, chat: chzzk.status().status, active: cfg.active, tour: cfg.active === 'tour' ? tour.overlayView(stream.raw().settings.showCounts) : null, teamUrl: tunnel.url ? tunnel.url + '/team.html' : null, pickUrl: tunnel.url }));
-    if (Pn === '/api/vs') return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...(cfg.active === 'duel' ? duel.vsView('a') : cfg.active === 'tour' ? tour.vsView(stream.raw().overlay) : stream.vsView()), rev, boardSkin: skins.current() }));
+    if (Pn === '/api/vs') return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...(cfg.active === 'duel' ? duel.vsView('a') : cfg.active === 'tour' ? tour.vsView(stream.raw().overlay) : stream.vsView()), rev, ...skins.view() }));
     if (Pn.startsWith('/api/')) {
       if (!sameOrigin(req)) return json(res, 403, { ok: false, error: '조작 화면에서만 가능합니다.' });
       if (Pn === '/api/poll') return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...stream.view(), rev, chzzk: chzzk.status(), lan: LAN ? lanUrls() : null, port: PORT, active: cfg.active, tourStatus: tour.raw().status, tunnel, authed: auth.count().bound }));
       if (Pn === '/api/tour/poll') return waitFor(req, Number(url.searchParams.get('rev')), () => { const sv = stream.view(); json(res, 200, { ...tour.view(), rev, chzzk: chzzk.status(), active: cfg.active, chat: sv.chat, overlay: sv.overlay, streamer: sv.streamer, bareDigits: sv.settings.bareDigits, linkSec: sv.settings.linkSec, lan: LAN ? lanUrls() : null, matchPhase: sv.phase, tunnel, authed: auth.count().bound }); });
       if (Pn === '/api/duel/poll') return waitFor(req, Number(url.searchParams.get('rev')), () => json(res, 200, { ...duel.view('a'), rev, chzzk: chzzk.status(), chzzkB: chzzkB.status(), active: cfg.active, tunnel, guest: guestLinks(), port: PORT }));
-      if (Pn === '/api/skins') return json(res, 200, { ok: true, current: skins.current(), list: skins.list() });   // 게임 중 점수판 스킨 목록
+      if (Pn === '/api/skins') return json(res, 200, { ok: true, current: skins.current(), anim: skins.anim(), list: skins.list() });   // 게임 중 점수판 스킨 목록
       if (Pn === '/api/duel/action' && req.method === 'POST') { const { type, ...p } = await readBody(req); duelOp('a', type, p); touch(); return json(res, 200, { ok: true }); }
       if (Pn === '/api/action' && req.method === 'POST') {
         const { type, ...p } = await readBody(req);
